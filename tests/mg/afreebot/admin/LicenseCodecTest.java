@@ -1,0 +1,170 @@
+package mg.afreebot.admin;
+
+import java.security.*;
+import java.security.spec.*;
+import java.util.Arrays;
+import java.util.Random;
+
+/** Tests JVM du format de jeton : lancer avec tests/run-tests.sh */
+public class LicenseCodecTest {
+    static int total = 0, fails = 0;
+    static void check(String name, boolean ok) {
+        total++;
+        if (!ok) { fails++; System.out.println("ECHEC: " + name); }
+    }
+
+    static KeyPair newPair() throws Exception {
+        KeyPairGenerator g = KeyPairGenerator.getInstance("EC");
+        g.initialize(new ECGenParameterSpec("secp256r1"));
+        return g.generateKeyPair();
+    }
+
+    public static void main(String[] a) throws Exception {
+        KeyPair kp = newPair();
+        KeyPair other = newPair();
+        byte[] id = {1, 2, 3, 4, 5, 6, 7, 8};
+        byte[] any = {0, 0, 0, 0};
+
+        // --- aller-retour ---
+        String tok = LicenseCodec.create(kp.getPrivate(), id, 30, any);
+        LicenseCodec.Result r = LicenseCodec.verify(kp.getPublic(), tok);
+        check("aller-retour OK", r.code == LicenseCodec.OK);
+        check("duree 30", r.token != null && r.token.days == 30);
+        check("id conserve", r.token != null && Arrays.equals(r.token.id, id));
+        check("idHex", r.token != null && r.token.idHex().equals("0102030405060708"));
+        check("non lie a un appareil", r.token != null && !r.token.isDeviceBound());
+        check("longueur du texte (127 car. + 15 tirets)", tok.length() == 127 + 15);
+
+        // --- bornes de duree ---
+        for (int d : new int[]{1, 4, 7, 30, 365, 3650, 255, 256, 257}) {
+            LicenseCodec.Result x = LicenseCodec.verify(kp.getPublic(), LicenseCodec.create(kp.getPrivate(), id, d, any));
+            check("duree " + d, x.code == LicenseCodec.OK && x.token.days == d);
+        }
+        for (int bad : new int[]{0, -1, 3651, 70000}) {
+            boolean thrown = false;
+            try { LicenseCodec.create(kp.getPrivate(), id, bad, any); } catch (IllegalArgumentException e) { thrown = true; }
+            check("duree refusee " + bad, thrown);
+        }
+
+        // --- lie a un appareil ---
+        byte[] dev = LicenseCodec.deviceTag("android-id-abc");
+        String bound = LicenseCodec.create(kp.getPrivate(), id, 4, dev);
+        LicenseCodec.Result b = LicenseCodec.verify(kp.getPublic(), bound);
+        check("jeton lie : OK", b.code == LicenseCodec.OK && b.token.isDeviceBound());
+        check("jeton lie : etiquette", Arrays.equals(b.token.device, dev));
+
+        // --- saisie humaine ---
+        check("minuscules", LicenseCodec.verify(kp.getPublic(), tok.toLowerCase()).code == LicenseCodec.OK);
+        check("sans tirets", LicenseCodec.verify(kp.getPublic(), tok.replace("-", "")).code == LicenseCodec.OK);
+        check("espaces + retours", LicenseCodec.verify(kp.getPublic(), "  " + tok.replace("-", " \n") + "\n").code == LicenseCodec.OK);
+        check("espace insecable", LicenseCodec.verify(kp.getPublic(), tok.replace("-", "\u00A0")).code == LicenseCodec.OK);
+
+        // --- falsification ---
+        check("mauvaise cle publique", LicenseCodec.verify(other.getPublic(), tok).code == LicenseCodec.BAD_SIGNATURE);
+        // changer la duree (octets 9-10) en gardant la signature => refuse
+        byte[] raw = LicenseCodec.unbase32(tok);
+        raw[10] = (byte) (raw[10] + 1);
+        check("duree modifiee", LicenseCodec.verify(kp.getPublic(), LicenseCodec.base32(raw)).code == LicenseCodec.BAD_SIGNATURE);
+        raw = LicenseCodec.unbase32(tok);
+        raw[1] ^= 0x01;
+        check("id modifie", LicenseCodec.verify(kp.getPublic(), LicenseCodec.base32(raw)).code == LicenseCodec.BAD_SIGNATURE);
+        raw = LicenseCodec.unbase32(tok);
+        raw[11] ^= 0x7F;
+        check("appareil modifie", LicenseCodec.verify(kp.getPublic(), LicenseCodec.base32(raw)).code == LicenseCodec.BAD_SIGNATURE);
+        // chaque bit de la signature
+        raw = LicenseCodec.unbase32(tok);
+        int rejected = 0, tested = 0;
+        for (int i = 15; i < raw.length; i++) for (int bit = 0; bit < 8; bit += 3) {
+            byte[] c = raw.clone();
+            c[i] ^= (byte) (1 << bit);
+            tested++;
+            if (LicenseCodec.verify(kp.getPublic(), LicenseCodec.base32(c)).code != LicenseCodec.OK) rejected++;
+        }
+        check("signature alteree : toujours refusee (" + tested + " essais)", rejected == tested);
+
+        // --- format invalide ---
+        check("vide", LicenseCodec.verify(kp.getPublic(), "").code == LicenseCodec.BAD_FORMAT);
+        check("null", LicenseCodec.verify(kp.getPublic(), null).code == LicenseCodec.BAD_FORMAT);
+        check("n'importe quoi", LicenseCodec.verify(kp.getPublic(), "bonjour tout le monde").code == LicenseCodec.BAD_FORMAT);
+        check("tronque", LicenseCodec.verify(kp.getPublic(), tok.substring(0, 60)).code == LicenseCodec.BAD_FORMAT);
+        check("trop long", LicenseCodec.verify(kp.getPublic(), tok + "AAAA").code == LicenseCodec.BAD_FORMAT);
+        check("caractere invalide (0/1/8/9)", LicenseCodec.verify(kp.getPublic(), tok.replace('A', '0')).code == LicenseCodec.BAD_FORMAT);
+        raw = LicenseCodec.unbase32(tok);
+        raw[0] = 2;
+        check("version inconnue", LicenseCodec.verify(kp.getPublic(), LicenseCodec.base32(raw)).code == LicenseCodec.BAD_FORMAT);
+
+        // --- Base32 : vecteurs RFC 4648 ---
+        check("b32 'f'", LicenseCodec.base32("f".getBytes()).equals("MY"));
+        check("b32 'fo'", LicenseCodec.base32("fo".getBytes()).equals("MZXQ"));
+        check("b32 'foobar'", LicenseCodec.base32("foobar".getBytes()).equals("MZXW6YTBOI"));
+        check("unb32 'foobar'", new String(LicenseCodec.unbase32("MZXW6YTBOI")).equals("foobar"));
+        Random rnd = new Random(42);
+        boolean allRound = true;
+        for (int i = 0; i < 300; i++) {
+            byte[] x = new byte[1 + rnd.nextInt(100)];
+            rnd.nextBytes(x);
+            allRound &= Arrays.equals(x, LicenseCodec.unbase32(LicenseCodec.base32(x)));
+        }
+        check("base32 aller-retour aleatoire (300)", allRound);
+
+        // --- DER <-> brute, y compris r/s courts ou a bit de poids fort ---
+        boolean derOk = true;
+        for (int i = 0; i < 400; i++) {
+            Signature s = Signature.getInstance("SHA256withECDSA");
+            s.initSign(kp.getPrivate());
+            byte[] msg = new byte[16];
+            rnd.nextBytes(msg);
+            s.update(msg);
+            byte[] der = s.sign();
+            byte[] rw = LicenseCodec.derToRaw(der);
+            byte[] back = LicenseCodec.rawToDer(rw);
+            Signature v = Signature.getInstance("SHA256withECDSA");
+            v.initVerify(kp.getPublic());
+            v.update(msg);
+            derOk &= rw.length == 64 && v.verify(back);
+        }
+        check("DER <-> brute (400 signatures)", derOk);
+
+        // --- 200 jetons aleatoires, tous valides, ids distincts ---
+        java.util.HashSet<String> ids = new java.util.HashSet<>();
+        boolean all = true;
+        for (int i = 0; i < 200; i++) {
+            byte[] rid = new byte[8];
+            rnd.nextBytes(rid);
+            int days = 1 + rnd.nextInt(3650);
+            LicenseCodec.Result x = LicenseCodec.verify(kp.getPublic(), LicenseCodec.create(kp.getPrivate(), rid, days, any));
+            all &= x.code == LicenseCodec.OK && x.token.days == days && Arrays.equals(x.token.id, rid);
+            ids.add(x.token.idHex());
+        }
+        check("200 jetons aleatoires valides", all && ids.size() == 200);
+
+        // --- cle publique : encodage X.509 -> relecture (comme le fichier d'assets) ---
+        String pubB64 = java.util.Base64.getEncoder().encodeToString(kp.getPublic().getEncoded());
+        PublicKey reread = KeyFactory.getInstance("EC").generatePublic(new X509EncodedKeySpec(java.util.Base64.getDecoder().decode(pubB64)));
+        check("cle publique relue", LicenseCodec.verify(reread, tok).code == LicenseCodec.OK);
+        String privB64 = java.util.Base64.getEncoder().encodeToString(kp.getPrivate().getEncoded());
+        PrivateKey reprv = KeyFactory.getInstance("EC").generatePrivate(new PKCS8EncodedKeySpec(java.util.Base64.getDecoder().decode(privB64)));
+        check("cle privee relue (signature valide)", LicenseCodec.verify(kp.getPublic(), LicenseCodec.create(reprv, id, 9, any)).code == LicenseCodec.OK);
+
+        // --- code appareil ---
+        byte[] t1 = LicenseCodec.deviceTag("abc");
+        check("etiquette stable", Arrays.equals(t1, LicenseCodec.deviceTag("abc")));
+        check("etiquette differente", !Arrays.equals(t1, LicenseCodec.deviceTag("abd")));
+        String code = LicenseCodec.deviceCode(t1);
+        check("format code appareil", code.matches("[0-9A-F]{4}-[0-9A-F]{4}"));
+        check("code -> octets", Arrays.equals(t1, LicenseCodec.parseDeviceCode(code)));
+        check("code minuscules/espaces", Arrays.equals(t1, LicenseCodec.parseDeviceCode(" " + code.toLowerCase().replace("-", " ") + " ")));
+        check("code invalide (G)", LicenseCodec.parseDeviceCode("GGGG-GGGG") == null);
+        check("code trop court", LicenseCodec.parseDeviceCode("A1B2") == null);
+        check("code null", LicenseCodec.parseDeviceCode(null) == null);
+        boolean nz = true;
+        for (int i = 0; i < 500; i++) {
+            byte[] t = LicenseCodec.deviceTag("seed" + i);
+            nz &= !(t[0] == 0 && t[1] == 0 && t[2] == 0 && t[3] == 0);
+        }
+        check("etiquette jamais nulle", nz);
+
+        System.out.println("LicenseCodec : " + total + " verifications, " + fails + " echec(s)");
+        System.exit(fails == 0 ? 0 : 1);
+    }
+}

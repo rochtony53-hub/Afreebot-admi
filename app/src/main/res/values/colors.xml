@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fond et surfaces -->
+    <color name="bg">#070B16</color>
+    <color name="card">#0E1730</color>
+    <color name="field">#0A1224</color>
+    <color name="border">#1F2B4D</color>
+    <!-- Texte -->
+    <color name="text">#EAF2FF</color>
+    <color name="muted">#8FA0C0</color>
+    <color name="ink">#04121C</color>
+    <!-- Etats -->
+    <color name="green">#19E68C</color>
+    <color name="red">#FF3B6B</color>
+    <color name="blue">#1FB6FF</color>
+    <color name="amber">#FFB020</color>
+    <!-- Neon (meme palette que l'icone) -->
+    <color name="cyan">#22E4FF</color>
+    <color name="pink">#FF2BD6</color>
+    <color name="violet">#8B5CF6</color>
+</resources>
