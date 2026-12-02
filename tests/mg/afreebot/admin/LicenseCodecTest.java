@@ -90,8 +90,43 @@ public class LicenseCodecTest {
         check("trop long", LicenseCodec.verify(kp.getPublic(), tok + "AAAA").code == LicenseCodec.BAD_FORMAT);
         check("caractere invalide (0/1/8/9)", LicenseCodec.verify(kp.getPublic(), tok.replace('A', '0')).code == LicenseCodec.BAD_FORMAT);
         raw = LicenseCodec.unbase32(tok);
-        raw[0] = 2;
+        raw[0] = 3;
         check("version inconnue", LicenseCodec.verify(kp.getPublic(), LicenseCodec.base32(raw)).code == LicenseCodec.BAD_FORMAT);
+
+
+        // --- jetons a date limite (version 2) ---
+        long until = java.time.LocalDate.of(2026, 12, 30).toEpochDay();
+        String tu = LicenseCodec.createUntil(kp.getPrivate(), id, until, any);
+        LicenseCodec.Result ru = LicenseCodec.verify(kp.getPublic(), tu);
+        check("date limite : OK", ru.code == LicenseCodec.OK && ru.token.absolute);
+        check("date limite : jour conserve", ru.token != null && ru.token.untilEpochDay == until);
+        check("date limite : 30/12/2026", ru.token != null && java.time.LocalDate.ofEpochDay(ru.token.untilEpochDay).toString().equals("2026-12-30"));
+        check("date limite : pas de duree", ru.token != null && ru.token.days == 0);
+        check("duree : pas absolu", LicenseCodec.verify(kp.getPublic(), tok).token != null && !LicenseCodec.verify(kp.getPublic(), tok).token.absolute);
+        check("date limite : longueur identique", tu.length() == tok.length());
+        check("date limite : mauvaise cle", LicenseCodec.verify(other.getPublic(), tu).code == LicenseCodec.BAD_SIGNATURE);
+        byte[] ru2 = LicenseCodec.unbase32(tu);
+        ru2[10] = (byte) (ru2[10] + 1);
+        check("date limite : date modifiee refusee", LicenseCodec.verify(kp.getPublic(), LicenseCodec.base32(ru2)).code == LicenseCodec.BAD_SIGNATURE);
+        // un jeton a duree ne peut pas etre transforme en jeton a date (changer la version)
+        ru2 = LicenseCodec.unbase32(tok);
+        ru2[0] = 2;
+        check("duree -> date : refuse", LicenseCodec.verify(kp.getPublic(), LicenseCodec.base32(ru2)).code == LicenseCodec.BAD_SIGNATURE);
+        ru2 = LicenseCodec.unbase32(tu);
+        ru2[0] = 1;
+        check("date -> duree : refuse", LicenseCodec.verify(kp.getPublic(), LicenseCodec.base32(ru2)).code == LicenseCodec.BAD_SIGNATURE);
+        for (java.time.LocalDate d : new java.time.LocalDate[]{java.time.LocalDate.of(2020, 1, 1), java.time.LocalDate.of(2026, 2, 28), java.time.LocalDate.of(2028, 2, 29), java.time.LocalDate.of(2099, 12, 31)}) {
+            LicenseCodec.Result x = LicenseCodec.verify(kp.getPublic(), LicenseCodec.createUntil(kp.getPrivate(), id, d.toEpochDay(), any));
+            check("date " + d, x.code == LicenseCodec.OK && x.token.untilEpochDay == d.toEpochDay());
+        }
+        for (long bad : new long[]{java.time.LocalDate.of(2019, 12, 31).toEpochDay(), LicenseCodec.DATE_BASE_EPOCH_DAY + 65536}) {
+            boolean thrown = false;
+            try { LicenseCodec.createUntil(kp.getPrivate(), id, bad, any); } catch (IllegalArgumentException e) { thrown = true; }
+            check("date hors limites refusee", thrown);
+        }
+        check("jour 0 = 1er janvier 2020", java.time.LocalDate.ofEpochDay(LicenseCodec.DATE_BASE_EPOCH_DAY).toString().equals("2020-01-01"));
+        LicenseCodec.Result rb = LicenseCodec.verify(kp.getPublic(), LicenseCodec.createUntil(kp.getPrivate(), id, until, dev));
+        check("date limite liee a un appareil", rb.code == LicenseCodec.OK && rb.token.isDeviceBound() && Arrays.equals(rb.token.device, dev));
 
         // --- Base32 : vecteurs RFC 4648 ---
         check("b32 'f'", LicenseCodec.base32("f".getBytes()).equals("MY"));

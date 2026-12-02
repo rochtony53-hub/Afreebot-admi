@@ -15,16 +15,21 @@ Elle ne fait rien d'autre. (Dépôt `Afreebot-admi`, à garder **privé**.)
 
 ## Fabriquer un jeton
 
-1. Choisissez la durée : **4 j / 7 j / 30 j / 90 j** ou n'importe quel nombre de jours (1 à 3650).
+1. Choisissez le **type** :
+   - **Durée après activation** : 4 j / 7 j / 30 j / 90 j ou n'importe quel nombre de jours (1 à 3650) ;
+   - **Date limite** : le jeton cesse de marcher après un jour choisi (inclus), pour tous les téléphones, nouveaux ou
+     déjà activés. Idéal pour un jeton partagé à plusieurs. Raccourcis : fin du mois, fin du mois +1, fin d'année.
 2. (Facultatif) une note sur le client, et son **code appareil** (affiché dans AfreeBot, écran Licence) pour lier le jeton
    à son téléphone.
 3. **GÉNÉRER LE JETON** : il est copié automatiquement. **ENVOYER** ouvre WhatsApp/SMS avec un message prêt à l'emploi.
 
 Règles (appliquées par AfreeBot) :
-- la durée **commence à l'activation** : un jeton jamais utilisé n'expire jamais ;
-- un jeton **ne sert qu'une fois** (mémorisé par le téléphone du client) ;
-- un jeton activé pendant une licence en cours **ajoute** ses jours ;
+- jeton à **durée** : les jours **commencent à l'activation** (jamais utilisé = n'expire pas), usage unique par téléphone,
+  cumul des jours si une licence court encore ;
+- jeton à **date limite** : valable jusqu'à la date, quelle que soit l'activation ; le ressaisir ne rallonge rien ;
 - un jeton lié à un appareil est refusé sur un autre téléphone.
+
+Les jetons à date limite exigent AfreeBot **1.6.0 ou plus** (les versions plus anciennes affichent « jeton illisible »).
 
 **Vérifier un jeton** (support) : contrôle qu'il est authentique, sa durée et s'il est lié à un appareil.
 

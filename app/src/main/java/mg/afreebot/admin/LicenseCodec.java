@@ -11,9 +11,9 @@ import java.util.Locale;
  * Format des jetons de licence AfreeBot (Java pur, sans Android : testable sur une JVM).
  *
  * Contenu binaire d'un jeton (79 octets) :
- *   [0]      version (1)
+ *   [0]      version : 1 = duree apres activation ; 2 = valable jusqu'a une date (incluse)
  *   [1..8]   identifiant unique du jeton (8 octets aleatoires)
- *   [9..10]  duree en jours (1..3650), apres activation
+ *   [9..10]  version 1 : duree en jours (1..3650) ; version 2 : jour limite = 1er janv. 2020 + N jours
  *   [11..14] etiquette d'appareil (0 = utilisable sur n'importe quel appareil)
  *   [15..78] signature ECDSA P-256 / SHA-256 (r||s, 2 x 32 octets) des 15 premiers octets
  *
@@ -23,7 +23,11 @@ import java.util.Locale;
  */
 final class LicenseCodec {
 
-    static final int VERSION = 1;
+    static final int VERSION = 1;              // duree apres activation
+    static final int VERSION_UNTIL = 2;        // date limite absolue
+    /** Jour 0 des dates limites : 1er janvier 2020 (en jours depuis le 1er janvier 1970). */
+    static final long DATE_BASE_EPOCH_DAY = 18262L;
+    static final int MAX_DATE_OFFSET = 65535;
     static final int HEADER_LEN = 15;
     static final int SIG_LEN = 64;
     static final int TOKEN_LEN = HEADER_LEN + SIG_LEN;
@@ -41,13 +45,29 @@ final class LicenseCodec {
     /** Contenu d'un jeton verifie. */
     static final class Token {
         final byte[] id;      // 8 octets
-        final int days;
+        final int days;       // duree apres activation (0 pour un jeton a date limite)
         final byte[] device;  // 4 octets, tout a zero = n'importe quel appareil
+        final boolean absolute;       // vrai : valable jusqu'a une date, quelle que soit l'activation
+        final long untilEpochDay;     // dernier jour valable (inclus), en jours depuis 1970-01-01
 
         Token(byte[] id, int days, byte[] device) {
             this.id = id;
             this.days = days;
             this.device = device;
+            this.absolute = false;
+            this.untilEpochDay = 0L;
+        }
+
+        private Token(byte[] id, long untilEpochDay, byte[] device) {
+            this.id = id;
+            this.days = 0;
+            this.device = device;
+            this.absolute = true;
+            this.untilEpochDay = untilEpochDay;
+        }
+
+        static Token until(byte[] id, long untilEpochDay, byte[] device) {
+            return new Token(id, untilEpochDay, device);
         }
 
         String idHex() { return hex(id); }
@@ -82,11 +102,33 @@ final class LicenseCodec {
         head[10] = (byte) days;
         System.arraycopy(device, 0, head, 11, 4);
 
+        return signAndEncode(priv, head);
+    }
+
+    /**
+     * Jeton valable jusqu'a un jour donne (inclus), quelle que soit la date d'activation.
+     * untilEpochDay : jours depuis le 1er janvier 1970 (ex. LocalDate.toEpochDay()).
+     */
+    static String createUntil(PrivateKey priv, byte[] id, long untilEpochDay, byte[] device)
+            throws GeneralSecurityException {
+        if (id == null || id.length != 8) throw new IllegalArgumentException("id : 8 octets");
+        if (device == null || device.length != 4) throw new IllegalArgumentException("device : 4 octets");
+        long off = untilEpochDay - DATE_BASE_EPOCH_DAY;
+        if (off < 0 || off > MAX_DATE_OFFSET) throw new IllegalArgumentException("date hors limites");
+        byte[] head = new byte[HEADER_LEN];
+        head[0] = (byte) VERSION_UNTIL;
+        System.arraycopy(id, 0, head, 1, 8);
+        head[9] = (byte) (off >> 8);
+        head[10] = (byte) off;
+        System.arraycopy(device, 0, head, 11, 4);
+        return signAndEncode(priv, head);
+    }
+
+    private static String signAndEncode(PrivateKey priv, byte[] head) throws GeneralSecurityException {
         Signature s = Signature.getInstance("SHA256withECDSA");
         s.initSign(priv);
         s.update(head);
         byte[] raw = derToRaw(s.sign());
-
         byte[] all = new byte[TOKEN_LEN];
         System.arraycopy(head, 0, all, 0, HEADER_LEN);
         System.arraycopy(raw, 0, all, HEADER_LEN, SIG_LEN);
@@ -99,7 +141,7 @@ final class LicenseCodec {
 
     static Result verify(PublicKey pub, String text) {
         byte[] all = unbase32(text);
-        if (all == null || all.length != TOKEN_LEN || all[0] != VERSION) {
+        if (all == null || all.length != TOKEN_LEN || (all[0] != VERSION && all[0] != VERSION_UNTIL)) {
             return new Result(BAD_FORMAT, null);
         }
         byte[] head = Arrays.copyOfRange(all, 0, HEADER_LEN);
@@ -114,10 +156,14 @@ final class LicenseCodec {
             ok = false;
         }
         if (!ok) return new Result(BAD_SIGNATURE, null);
-        int days = ((head[9] & 0xFF) << 8) | (head[10] & 0xFF);
-        if (days < 1 || days > MAX_DAYS) return new Result(BAD_FORMAT, null);
-        return new Result(OK, new Token(Arrays.copyOfRange(head, 1, 9), days,
-                Arrays.copyOfRange(head, 11, 15)));
+        int field = ((head[9] & 0xFF) << 8) | (head[10] & 0xFF);
+        byte[] id = Arrays.copyOfRange(head, 1, 9);
+        byte[] dev = Arrays.copyOfRange(head, 11, 15);
+        if (head[0] == VERSION_UNTIL) {
+            return new Result(OK, Token.until(id, DATE_BASE_EPOCH_DAY + field, dev));
+        }
+        if (field < 1 || field > MAX_DAYS) return new Result(BAD_FORMAT, null);
+        return new Result(OK, new Token(id, field, dev));
     }
 
     // ------------------------------------------------------------------
