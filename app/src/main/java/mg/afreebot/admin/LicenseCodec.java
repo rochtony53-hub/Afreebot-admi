@@ -11,7 +11,8 @@ import java.util.Locale;
  * Format des jetons de licence AfreeBot (Java pur, sans Android : testable sur une JVM).
  *
  * Contenu binaire d'un jeton (79 octets) :
- *   [0]      version : 1 = duree apres activation ; 2 = valable jusqu'a une date (incluse)
+ *   [0]      version : GENERATION 2 (jetons actuels) : 3 = duree apres activation ; 4 = valable jusqu'a une date (incluse).
+ *            GENERATION 1 (anciens jetons, refuses par AfreeBot 1.9.18 et plus) : 1 = duree ; 2 = date limite.
  *   [1..8]   identifiant unique du jeton (8 octets aleatoires)
  *   [9..10]  version 1 : duree en jours (1..3650) ; version 2 : jour limite = 1er janv. 2020 + N jours
  *   [11..14] etiquette d'appareil (0 = utilisable sur n'importe quel appareil)
@@ -23,8 +24,10 @@ import java.util.Locale;
  */
 final class LicenseCodec {
 
-    static final int VERSION = 1;              // duree apres activation
-    static final int VERSION_UNTIL = 2;        // date limite absolue
+    static final int VERSION = 3;              // generation 2 : duree apres activation
+    static final int VERSION_UNTIL = 4;        // generation 2 : date limite absolue
+    static final int LEGACY_VERSION = 1;       // generation 1 : duree (anciens jetons : refuses par AfreeBot >= 1.9.18)
+    static final int LEGACY_VERSION_UNTIL = 2; // generation 1 : date limite
     /** Jour 0 des dates limites : 1er janvier 2020 (en jours depuis le 1er janvier 1970). */
     static final long DATE_BASE_EPOCH_DAY = 18262L;
     static final int MAX_DATE_OFFSET = 65535;
@@ -49,25 +52,36 @@ final class LicenseCodec {
         final byte[] device;  // 4 octets, tout a zero = n'importe quel appareil
         final boolean absolute;       // vrai : valable jusqu'a une date, quelle que soit l'activation
         final long untilEpochDay;     // dernier jour valable (inclus), en jours depuis 1970-01-01
+        final boolean legacy;         // vrai : jeton de generation 1 (ancien), refuse par AfreeBot >= 1.9.18
 
         Token(byte[] id, int days, byte[] device) {
+            this(id, days, device, false);
+        }
+
+        Token(byte[] id, int days, byte[] device, boolean legacy) {
             this.id = id;
             this.days = days;
             this.device = device;
             this.absolute = false;
             this.untilEpochDay = 0L;
+            this.legacy = legacy;
         }
 
-        private Token(byte[] id, long untilEpochDay, byte[] device) {
+        private Token(byte[] id, long untilEpochDay, byte[] device, boolean legacy) {
             this.id = id;
             this.days = 0;
             this.device = device;
             this.absolute = true;
             this.untilEpochDay = untilEpochDay;
+            this.legacy = legacy;
         }
 
         static Token until(byte[] id, long untilEpochDay, byte[] device) {
-            return new Token(id, untilEpochDay, device);
+            return new Token(id, untilEpochDay, device, false);
+        }
+
+        static Token until(byte[] id, long untilEpochDay, byte[] device, boolean legacy) {
+            return new Token(id, untilEpochDay, device, legacy);
         }
 
         String idHex() { return hex(id); }
@@ -92,11 +106,22 @@ final class LicenseCodec {
     /** Cree et signe un jeton. id : 8 octets ; device : 4 octets (zeros = tout appareil). */
     static String create(PrivateKey priv, byte[] id, int days, byte[] device)
             throws GeneralSecurityException {
+        return createDuration(priv, VERSION, id, days, device);
+    }
+
+    /** Jeton de generation 1 (ancien format) : uniquement pour les tests et le controle des anciens jetons. */
+    static String createLegacy(PrivateKey priv, byte[] id, int days, byte[] device)
+            throws GeneralSecurityException {
+        return createDuration(priv, LEGACY_VERSION, id, days, device);
+    }
+
+    private static String createDuration(PrivateKey priv, int version, byte[] id, int days, byte[] device)
+            throws GeneralSecurityException {
         if (id == null || id.length != 8) throw new IllegalArgumentException("id : 8 octets");
         if (device == null || device.length != 4) throw new IllegalArgumentException("device : 4 octets");
         if (days < 1 || days > MAX_DAYS) throw new IllegalArgumentException("duree hors limites");
         byte[] head = new byte[HEADER_LEN];
-        head[0] = (byte) VERSION;
+        head[0] = (byte) version;
         System.arraycopy(id, 0, head, 1, 8);
         head[9] = (byte) (days >> 8);
         head[10] = (byte) days;
@@ -111,12 +136,23 @@ final class LicenseCodec {
      */
     static String createUntil(PrivateKey priv, byte[] id, long untilEpochDay, byte[] device)
             throws GeneralSecurityException {
+        return createUntilVersion(priv, VERSION_UNTIL, id, untilEpochDay, device);
+    }
+
+    /** Jeton a date limite de generation 1 (ancien format) : tests uniquement. */
+    static String createLegacyUntil(PrivateKey priv, byte[] id, long untilEpochDay, byte[] device)
+            throws GeneralSecurityException {
+        return createUntilVersion(priv, LEGACY_VERSION_UNTIL, id, untilEpochDay, device);
+    }
+
+    private static String createUntilVersion(PrivateKey priv, int version, byte[] id, long untilEpochDay, byte[] device)
+            throws GeneralSecurityException {
         if (id == null || id.length != 8) throw new IllegalArgumentException("id : 8 octets");
         if (device == null || device.length != 4) throw new IllegalArgumentException("device : 4 octets");
         long off = untilEpochDay - DATE_BASE_EPOCH_DAY;
         if (off < 0 || off > MAX_DATE_OFFSET) throw new IllegalArgumentException("date hors limites");
         byte[] head = new byte[HEADER_LEN];
-        head[0] = (byte) VERSION_UNTIL;
+        head[0] = (byte) version;
         System.arraycopy(id, 0, head, 1, 8);
         head[9] = (byte) (off >> 8);
         head[10] = (byte) off;
@@ -141,7 +177,7 @@ final class LicenseCodec {
 
     static Result verify(PublicKey pub, String text) {
         byte[] all = unbase32(text);
-        if (all == null || all.length != TOKEN_LEN || (all[0] != VERSION && all[0] != VERSION_UNTIL)) {
+        if (all == null || all.length != TOKEN_LEN || !knownVersion(all[0])) {
             return new Result(BAD_FORMAT, null);
         }
         byte[] head = Arrays.copyOfRange(all, 0, HEADER_LEN);
@@ -159,11 +195,29 @@ final class LicenseCodec {
         int field = ((head[9] & 0xFF) << 8) | (head[10] & 0xFF);
         byte[] id = Arrays.copyOfRange(head, 1, 9);
         byte[] dev = Arrays.copyOfRange(head, 11, 15);
-        if (head[0] == VERSION_UNTIL) {
-            return new Result(OK, Token.until(id, DATE_BASE_EPOCH_DAY + field, dev));
+        boolean legacy = head[0] == LEGACY_VERSION || head[0] == LEGACY_VERSION_UNTIL;
+        if (head[0] == VERSION_UNTIL || head[0] == LEGACY_VERSION_UNTIL) {
+            return new Result(OK, Token.until(id, DATE_BASE_EPOCH_DAY + field, dev, legacy));
         }
         if (field < 1 || field > MAX_DAYS) return new Result(BAD_FORMAT, null);
-        return new Result(OK, new Token(id, field, dev));
+        return new Result(OK, new Token(id, field, dev, legacy));
+    }
+
+    private static boolean knownVersion(int v) {
+        return v == VERSION || v == VERSION_UNTIL || v == LEGACY_VERSION || v == LEGACY_VERSION_UNTIL;
+    }
+
+    /**
+     * Generation d'un jeton lu SANS verifier la signature (affichage de l'historique) :
+     * 2 = jeton actuel, 1 = ancien jeton (refuse par AfreeBot >= 1.9.18), 0 = illisible.
+     */
+    static int generationOf(String text) {
+        byte[] all = unbase32(text);
+        if (all == null || all.length != TOKEN_LEN) return 0;
+        int v = all[0];
+        if (v == VERSION || v == VERSION_UNTIL) return 2;
+        if (v == LEGACY_VERSION || v == LEGACY_VERSION_UNTIL) return 1;
+        return 0;
     }
 
     // ------------------------------------------------------------------

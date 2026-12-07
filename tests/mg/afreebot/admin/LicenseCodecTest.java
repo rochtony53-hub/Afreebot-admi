@@ -90,8 +90,40 @@ public class LicenseCodecTest {
         check("trop long", LicenseCodec.verify(kp.getPublic(), tok + "AAAA").code == LicenseCodec.BAD_FORMAT);
         check("caractere invalide (0/1/8/9)", LicenseCodec.verify(kp.getPublic(), tok.replace('A', '0')).code == LicenseCodec.BAD_FORMAT);
         raw = LicenseCodec.unbase32(tok);
-        raw[0] = 3;
+        raw[0] = 9;
         check("version inconnue", LicenseCodec.verify(kp.getPublic(), LicenseCodec.base32(raw)).code == LicenseCodec.BAD_FORMAT);
+        raw[0] = 0;
+        check("version 0 inconnue", LicenseCodec.verify(kp.getPublic(), LicenseCodec.base32(raw)).code == LicenseCodec.BAD_FORMAT);
+        raw = LicenseCodec.unbase32(tok);
+        raw[0] = 5;
+        check("version 5 inconnue", LicenseCodec.verify(kp.getPublic(), LicenseCodec.base32(raw)).code == LicenseCodec.BAD_FORMAT);
+
+        // --- generation 2 (jetons actuels) et generation 1 (anciens, refuses a l'activation) ---
+        raw = LicenseCodec.unbase32(tok);
+        check("generation 2 : octet de version 3 (duree)", raw[0] == 3);
+        check("generation 2 : jeton non ancien", LicenseCodec.verify(kp.getPublic(), tok).token != null
+                && !LicenseCodec.verify(kp.getPublic(), tok).token.legacy);
+        String oldTok = LicenseCodec.createLegacy(kp.getPrivate(), id, 30, any);
+        LicenseCodec.Result ro = LicenseCodec.verify(kp.getPublic(), oldTok);
+        check("ancien jeton : authentique et lisible", ro.code == LicenseCodec.OK && ro.token != null);
+        check("ancien jeton : marque ancien", ro.token != null && ro.token.legacy && ro.token.days == 30);
+        check("ancien jeton : octet de version 1", LicenseCodec.unbase32(oldTok)[0] == 1);
+        String oldUntil = LicenseCodec.createLegacyUntil(kp.getPrivate(), id, java.time.LocalDate.of(2026, 12, 30).toEpochDay(), any);
+        LicenseCodec.Result rou = LicenseCodec.verify(kp.getPublic(), oldUntil);
+        check("ancien jeton a date : marque ancien", rou.code == LicenseCodec.OK && rou.token.legacy && rou.token.absolute);
+        check("generationOf : jeton actuel = 2", LicenseCodec.generationOf(tok) == 2);
+        check("generationOf : jeton actuel a date = 2",
+                LicenseCodec.generationOf(LicenseCodec.createUntil(kp.getPrivate(), id, java.time.LocalDate.of(2026, 12, 30).toEpochDay(), any)) == 2);
+        check("generationOf : ancien = 1", LicenseCodec.generationOf(oldTok) == 1 && LicenseCodec.generationOf(oldUntil) == 1);
+        check("generationOf : illisible = 0", LicenseCodec.generationOf("bonjour") == 0 && LicenseCodec.generationOf(null) == 0
+                && LicenseCodec.generationOf("") == 0);
+        // on ne peut pas transformer un ancien jeton en jeton actuel (la version est signee)
+        raw = LicenseCodec.unbase32(oldTok);
+        raw[0] = 3;
+        check("ancien -> actuel : refuse (signature)", LicenseCodec.verify(kp.getPublic(), LicenseCodec.base32(raw)).code == LicenseCodec.BAD_SIGNATURE);
+        raw = LicenseCodec.unbase32(oldUntil);
+        raw[0] = 4;
+        check("ancien a date -> actuel : refuse (signature)", LicenseCodec.verify(kp.getPublic(), LicenseCodec.base32(raw)).code == LicenseCodec.BAD_SIGNATURE);
 
 
         // --- jetons a date limite (version 2) ---
@@ -110,10 +142,10 @@ public class LicenseCodecTest {
         check("date limite : date modifiee refusee", LicenseCodec.verify(kp.getPublic(), LicenseCodec.base32(ru2)).code == LicenseCodec.BAD_SIGNATURE);
         // un jeton a duree ne peut pas etre transforme en jeton a date (changer la version)
         ru2 = LicenseCodec.unbase32(tok);
-        ru2[0] = 2;
+        ru2[0] = 4;
         check("duree -> date : refuse", LicenseCodec.verify(kp.getPublic(), LicenseCodec.base32(ru2)).code == LicenseCodec.BAD_SIGNATURE);
         ru2 = LicenseCodec.unbase32(tu);
-        ru2[0] = 1;
+        ru2[0] = 3;
         check("date -> duree : refuse", LicenseCodec.verify(kp.getPublic(), LicenseCodec.base32(ru2)).code == LicenseCodec.BAD_SIGNATURE);
         for (java.time.LocalDate d : new java.time.LocalDate[]{java.time.LocalDate.of(2020, 1, 1), java.time.LocalDate.of(2026, 2, 28), java.time.LocalDate.of(2028, 2, 29), java.time.LocalDate.of(2099, 12, 31)}) {
             LicenseCodec.Result x = LicenseCodec.verify(kp.getPublic(), LicenseCodec.createUntil(kp.getPrivate(), id, d.toEpochDay(), any));

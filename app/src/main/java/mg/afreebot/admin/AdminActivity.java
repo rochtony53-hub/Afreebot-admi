@@ -8,14 +8,21 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.os.Build;
 import android.os.Bundle;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -33,22 +40,38 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.TimeZone;
 
-/** Application Admin : fabrique les jetons de licence d'AfreeBot (rien d'autre). */
+/**
+ * AfreeBot Admin : fabrique les jetons de licence d'AfreeBot (rien d'autre).
+ *
+ * Jetons de GENERATION 2 : AfreeBot 1.9.18 et plus n'accepte plus les anciens jetons deja distribues
+ * (generation 1) ; seuls les jetons crees par cette version de l'Admin s'activent.
+ */
 public class AdminActivity extends Activity {
 
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
-    private static final int HISTORY_MAX = 40;
+    private static final int HISTORY_MAX = 300;
     private static final int[] PRESETS = {4, 7, 30, 90};
+    private static final long DAY_MS = 86400000L;
+    /** Premiere version d'AfreeBot qui n'accepte QUE les jetons de generation 2. */
+    private static final String MIN_BOT = "1.9.18";
+
+    private static final Typeface GX = Typeface.create("sans-serif-condensed", Typeface.NORMAL);
+    private static final Typeface GX_BOLD = Typeface.create("sans-serif-condensed", Typeface.BOLD);
 
     private AdminKeys keys;
     private SharedPreferences histPrefs;
 
+    // ---- Accueil / statistiques ----
+    private TextView tvStatTotal;
+    private TextView tvStatMonth;
+    private TextView tvStatToday;
     private TextView pillText;
+
+    // ---- Nouveau jeton ----
     private EditText etDays;
     private EditText etNote;
     private EditText etDevice;
-    private EditText etVerify;
     private final TextView[] chips = new TextView[PRESETS.length];
     private final TextView[] modeChips = new TextView[2];
     private LinearLayout durationBox;
@@ -56,8 +79,8 @@ public class AdminActivity extends Activity {
     private TextView tvUntil;
     private boolean untilMode;
     private long untilEpochDay;
-    private static final long DAY_MS = 86400000L;
 
+    // ---- Resultat ----
     private LinearLayout resultCard;
     private TextView tvToken;
     private TextView tvSummary;
@@ -66,7 +89,12 @@ public class AdminActivity extends Activity {
     private long lastUntil;       // > 0 : jeton a date limite
     private boolean lastBound;
 
+    // ---- Historique / verification / cle ----
     private LinearLayout historyBox;
+    private EditText etSearch;
+    private EditText etVerify;
+    private LinearLayout keyBody;
+    private TextView keyToggle;
 
     // =====================================================================
     //  Cycle de vie
@@ -87,7 +115,8 @@ public class AdminActivity extends Activity {
         setUntil(endOfMonthEpochDay(0));
         setMode(false);
         refreshHistory();
-        pillText.setText("Clé prête · empreinte " + keys.fingerprint());
+        refreshStats();
+        pillText.setText("CLÉ PRÊTE · EMPREINTE " + keys.fingerprint());
     }
 
     // =====================================================================
@@ -130,7 +159,7 @@ public class AdminActivity extends Activity {
     }
 
     // =====================================================================
-    //  Outils de dessin
+    //  Briques graphiques (meme style qu'AfreeBot : coins coupes, neon, majuscules espacees)
     // =====================================================================
 
     private int dp(int v) {
@@ -141,12 +170,8 @@ public class AdminActivity extends Activity {
         return getColor(res);
     }
 
-    private GradientDrawable rounded(int color, int radiusDp, int strokeColor, int strokeDp) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(color);
-        g.setCornerRadius(dp(radiusDp));
-        if (strokeDp > 0) g.setStroke(dp(strokeDp), strokeColor);
-        return g;
+    private int alpha(int color, int a) {
+        return (color & 0x00FFFFFF) | (a << 24);
     }
 
     private TextView text(String s, int sp, int colorRes, boolean bold) {
@@ -154,8 +179,40 @@ public class AdminActivity extends Activity {
         t.setText(s);
         t.setTextSize(sp);
         t.setTextColor(c(colorRes));
-        if (bold) t.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        t.setTypeface(bold ? GX_BOLD : GX);
+        t.setLetterSpacing(bold ? 0.05f : 0.03f);
         return t;
+    }
+
+    private GradientDrawable rounded(int fill, int radiusDp, int strokeColor, int strokeDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(fill);
+        g.setCornerRadius(dp(radiusDp));
+        if (strokeDp > 0) g.setStroke(dp(strokeDp), strokeColor);
+        return g;
+    }
+
+    /** Forme gamer a coins coupes (haut-gauche / bas-droit). */
+    private Drawable cut(int fill, int strokeColor, int strokeDp, int cutDp) {
+        return new GxViews.CutDrawable(fill, fill, strokeColor, dp(strokeDp), dp(cutDp));
+    }
+
+    private Drawable cutGradient(int from, int to, int cutDp) {
+        return new GxViews.CutDrawable(from, to, 0, 0f, dp(cutDp));
+    }
+
+    private Drawable ripple(Drawable content) {
+        Drawable mask = new GxViews.CutDrawable(0xFFFFFFFF, 0xFFFFFFFF, 0, 0f, dp(10));
+        return new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), content, mask);
+    }
+
+    /** Lueur coloree sous une vue (Android 9+ pour la couleur, ombre simple avant). */
+    private void glow(View v, int color) {
+        v.setElevation(dp(6));
+        if (Build.VERSION.SDK_INT >= 28) {
+            v.setOutlineSpotShadowColor(color);
+            v.setOutlineAmbientShadowColor(color);
+        }
     }
 
     private LinearLayout.LayoutParams lp(int w, int h, int l, int t, int r, int b) {
@@ -167,40 +224,93 @@ public class AdminActivity extends Activity {
     private LinearLayout card() {
         LinearLayout k = new LinearLayout(this);
         k.setOrientation(LinearLayout.VERTICAL);
-        k.setBackground(rounded(c(R.color.card), 18, c(R.color.border), 1));
+        k.setBackground(cut(c(R.color.card), c(R.color.border), 1, 16));
         k.setPadding(dp(16), dp(16), dp(16), dp(16));
-        k.setLayoutParams(lp(MATCH, WRAP, 16, 0, 16, 12));
+        k.setLayoutParams(lp(MATCH, WRAP, 0, 0, 0, 14));
         return k;
     }
 
-    private TextView sectionTitle(String s, int colorRes) {
-        TextView t = text(s, 16, colorRes, true);
-        t.setPadding(0, 0, 0, dp(8));
+    private View sectionTitle(String s, int accentRes) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, 0, 0, dp(8));
+        View bar = new View(this);
+        bar.setBackground(rounded(c(accentRes), 2, 0, 0));
+        row.addView(bar, lp(dp(4), dp(18), 0, 0, 10, 0));
+        TextView st = text(s, 15, R.color.text, true);
+        st.setAllCaps(true);
+        st.setLetterSpacing(0.14f);
+        row.addView(st);
+        return row;
+    }
+
+    private TextView label(String s) {
+        TextView t = text(s, 12, R.color.muted, false);
+        t.setPadding(dp(2), dp(12), 0, dp(4));
         return t;
     }
 
-    private TextView primaryButton(String label, int fromRes, int toRes, View.OnClickListener l) {
-        TextView b = text(label, 15, R.color.ink, true);
-        b.setGravity(Gravity.CENTER);
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{c(fromRes), c(toRes)});
-        g.setCornerRadius(dp(14));
-        b.setBackground(g);
-        b.setPadding(dp(16), dp(14), dp(16), dp(14));
-        b.setClickable(true);
+    private TextView hint(String s) {
+        TextView t = text(s, 11, R.color.muted, false);
+        t.setPadding(dp(2), dp(8), 0, 0);
+        return t;
+    }
+
+    private LinearLayout statTile(int accentRes, String caption, TextView[] ref) {
+        LinearLayout t = new LinearLayout(this);
+        t.setOrientation(LinearLayout.VERTICAL);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(cut(c(R.color.field), c(R.color.border), 1, 8));
+        t.setPadding(dp(6), dp(12), dp(6), dp(10));
+        TextView v = text("0", 24, accentRes, true);
+        v.setGravity(Gravity.CENTER);
+        v.setShadowLayer(dp(6), 0, 0, c(accentRes));
+        TextView cap = text(caption, 11, R.color.muted, false);
+        cap.setGravity(Gravity.CENTER);
+        t.addView(v, new LinearLayout.LayoutParams(MATCH, WRAP));
+        t.addView(cap, new LinearLayout.LayoutParams(MATCH, WRAP));
+        ref[0] = v;
+        return t;
+    }
+
+    private Button baseButton(String label, View.OnClickListener l) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setAllCaps(true);
+        b.setTypeface(GX_BOLD);
+        b.setLetterSpacing(0.08f);
+        b.setTextSize(14);
+        b.setStateListAnimator(null);
+        b.setPadding(dp(16), dp(12), dp(16), dp(12));
         b.setOnClickListener(l);
-        b.setLayoutParams(lp(MATCH, WRAP, 0, 12, 0, 0));
+        b.setLayoutParams(lp(MATCH, WRAP, 0, 8, 0, 4));
         return b;
     }
 
-    private TextView outlineButton(String label, int accentRes, View.OnClickListener l) {
-        TextView b = text(label, 14, accentRes, true);
-        b.setGravity(Gravity.CENTER);
-        b.setBackground(rounded(c(R.color.field), 14, c(accentRes), 1));
-        b.setPadding(dp(14), dp(12), dp(14), dp(12));
-        b.setClickable(true);
-        b.setOnClickListener(l);
-        b.setLayoutParams(lp(MATCH, WRAP, 0, 10, 0, 0));
+    /** Bouton plein, degrade neon, texte sombre. */
+    private Button primaryButton(String label, int fromRes, int toRes, View.OnClickListener l) {
+        Button b = baseButton(label, l);
+        b.setTextColor(c(R.color.ink));
+        b.setBackground(ripple(cutGradient(c(fromRes), c(toRes), 10)));
+        glow(b, c(fromRes));
+        return b;
+    }
+
+    /** Bouton a contour neon, fond translucide. */
+    private Button outlineButton(String label, int accentRes, View.OnClickListener l) {
+        Button b = baseButton(label, l);
+        int a = c(accentRes);
+        b.setTextColor(a);
+        b.setBackground(ripple(cut(alpha(a, 0x14), alpha(a, 0x99), 1, 10)));
+        return b;
+    }
+
+    /** Bouton discret (action secondaire). */
+    private Button ghostButton(String label, View.OnClickListener l) {
+        Button b = baseButton(label, l);
+        b.setTextColor(c(R.color.muted));
+        b.setBackground(ripple(cut(0x00000000, c(R.color.border), 1, 10)));
         return b;
     }
 
@@ -210,8 +320,8 @@ public class AdminActivity extends Activity {
         e.setHintTextColor(c(R.color.muted));
         e.setTextColor(c(R.color.text));
         e.setTextSize(multiline ? 12 : 15);
+        e.setTypeface(multiline ? Typeface.MONOSPACE : GX);
         if (multiline) {
-            e.setTypeface(Typeface.MONOSPACE);
             e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                     | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
             e.setMinLines(3);
@@ -221,16 +331,36 @@ public class AdminActivity extends Activity {
             e.setInputType(numeric ? InputType.TYPE_CLASS_NUMBER : InputType.TYPE_CLASS_TEXT);
         }
         StateListDrawable bg = new StateListDrawable();
-        bg.addState(new int[]{android.R.attr.state_focused}, rounded(c(R.color.field), 12, c(R.color.cyan), 2));
-        bg.addState(new int[]{}, rounded(c(R.color.field), 12, c(R.color.border), 1));
+        bg.addState(new int[]{android.R.attr.state_focused}, cut(c(R.color.field), c(R.color.cyan), 2, 8));
+        bg.addState(new int[]{}, cut(c(R.color.field), c(R.color.border), 1, 8));
         e.setBackground(bg);
-        e.setPadding(dp(12), dp(10), dp(12), dp(10));
+        e.setPadding(dp(14), dp(11), dp(14), dp(11));
         return e;
     }
 
-    private TextView label(String s) {
-        TextView t = text(s, 12, R.color.muted, false);
-        t.setPadding(dp(2), dp(12), 0, dp(4));
+    /** Pastille / bouton a bascule (segment ou raccourci). */
+    private TextView chip(String label, int sp) {
+        TextView t = text(label, sp, R.color.text, true);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(4), dp(11), dp(4), dp(11));
+        t.setClickable(true);
+        styleChip(t, false, R.color.cyan);
+        return t;
+    }
+
+    private void styleChip(TextView t, boolean on, int accentRes) {
+        int a = c(accentRes);
+        t.setBackground(on ? cutGradient(a, a, 8) : cut(c(R.color.field), c(R.color.border), 1, 8));
+        t.setTextColor(on ? c(R.color.ink) : c(R.color.text));
+    }
+
+    /** Petite etiquette coloree (type du jeton, appareil, generation). */
+    private TextView tag(String label, int accentRes) {
+        TextView t = text(label, 10, accentRes, true);
+        t.setAllCaps(true);
+        t.setLetterSpacing(0.1f);
+        t.setPadding(dp(8), dp(3), dp(8), dp(3));
+        t.setBackground(cut(alpha(c(accentRes), 0x1A), alpha(c(accentRes), 0x99), 1, 5));
         return t;
     }
 
@@ -264,60 +394,102 @@ public class AdminActivity extends Activity {
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(c(R.color.bg));
         sv.setFillViewport(true);
+        sv.setVerticalScrollBarEnabled(false);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(20), dp(16), dp(28));
         sv.addView(root, new ViewGroup.LayoutParams(MATCH, WRAP));
 
         root.addView(buildHeader());
+        root.addView(buildStats());
         root.addView(buildNewTokenCard());
         root.addView(buildResultCard());
         root.addView(buildHistoryCard());
         root.addView(buildVerifyCard());
+        root.addView(buildRulesCard());
         root.addView(buildKeyCard());
 
         TextView foot = text("Un jeton signé ne peut être fabriqué que par ce téléphone.", 11, R.color.muted, false);
         foot.setGravity(Gravity.CENTER);
-        foot.setPadding(dp(16), dp(6), dp(16), dp(28));
+        foot.setPadding(dp(8), dp(6), dp(8), dp(8));
         root.addView(foot, new LinearLayout.LayoutParams(MATCH, WRAP));
         return sv;
     }
 
-    private View buildHeader() {
-        LinearLayout h = new LinearLayout(this);
-        h.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFF1A1450, 0xFF0E1D4A, c(R.color.card)});
-        float r = dp(30);
-        g.setCornerRadii(new float[]{0, 0, 0, 0, r, r, r, r});
-        g.setStroke(dp(1), c(R.color.border));
-        h.setBackground(g);
-        h.setPadding(dp(20), dp(16), dp(20), dp(22));
-        h.setLayoutParams(lp(MATCH, WRAP, 0, 0, 0, 16));
+    private String versionName() {
+        try {
+            String v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return v == null ? "" : "v" + v;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
 
-        LinearLayout top = new LinearLayout(this);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
+    private View buildHeader() {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(0, 0, 0, dp(10));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setClipChildren(false);
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.robot_logo);
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        top.addView(logo, new LinearLayout.LayoutParams(dp(64), dp(64)));
-        LinearLayout titles = new LinearLayout(this);
-        titles.setOrientation(LinearLayout.VERTICAL);
-        titles.addView(text("AfreeBot Admin", 24, R.color.text, true));
-        titles.addView(text("Jetons de licence", 13, R.color.cyan, false));
-        top.addView(titles, lp(WRAP, WRAP, 14, 0, 0, 0));
-        h.addView(top);
+        logo.setContentDescription("Robot AfreeBot");
+        row.addView(logo, new LinearLayout.LayoutParams(dp(72), dp(72)));
 
-        LinearLayout pill = new LinearLayout(this);
-        pill.setOrientation(LinearLayout.HORIZONTAL);
-        pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setBackground(rounded(c(R.color.field), 20, c(R.color.border), 1));
-        pill.setPadding(dp(12), dp(6), dp(14), dp(6));
-        pill.addView(text("\u25CF", 14, R.color.green, false));
-        pillText = text("", 13, R.color.text, true);
-        pill.addView(pillText, lp(WRAP, WRAP, 6, 0, 0, 0));
-        h.addView(pill, lp(WRAP, WRAP, 0, 16, 0, 0));
-        return h;
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        TextView title = text("AFREEBOT", 30, R.color.text, true);
+        title.setLetterSpacing(0.16f);
+        title.setShadowLayer(dp(12), 0, 0, c(R.color.cyan));
+        TextView sub = text("ADMIN · JETONS DE LICENCE " + versionName().toUpperCase(Locale.ROOT), 11, R.color.cyan, true);
+        sub.setLetterSpacing(0.12f);
+        sub.setPadding(0, dp(2), 0, 0);
+        col.addView(title);
+        col.addView(sub);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, WRAP, 1f);
+        clp.leftMargin = dp(12);
+        row.addView(col, clp);
+        wrap.addView(row);
+
+        LinearLayout pills = new LinearLayout(this);
+        pills.setOrientation(LinearLayout.HORIZONTAL);
+        pills.setGravity(Gravity.CENTER_VERTICAL);
+        pillText = text("", 11, R.color.green, true);
+        pillText.setLetterSpacing(0.1f);
+        pillText.setPadding(dp(10), dp(5), dp(10), dp(5));
+        pillText.setBackground(cut(alpha(c(R.color.green), 0x1A), alpha(c(R.color.green), 0x99), 1, 6));
+        pills.addView(pillText);
+        TextView gen = text("GÉNÉRATION 2 · BOT ≥ " + MIN_BOT, 11, R.color.violet, true);
+        gen.setLetterSpacing(0.1f);
+        gen.setPadding(dp(10), dp(5), dp(10), dp(5));
+        gen.setBackground(cut(alpha(c(R.color.violet), 0x1A), alpha(c(R.color.violet), 0x99), 1, 6));
+        pills.addView(gen, lp(WRAP, WRAP, 8, 0, 0, 0));
+        wrap.addView(pills, lp(MATCH, WRAP, 0, 12, 0, 0));
+        return wrap;
+    }
+
+    private View buildStats() {
+        LinearLayout tiles = new LinearLayout(this);
+        tiles.setOrientation(LinearLayout.HORIZONTAL);
+        TextView[] ref = new TextView[1];
+        LinearLayout t1 = statTile(R.color.pink, "jetons créés", ref);
+        tvStatTotal = ref[0];
+        LinearLayout t2 = statTile(R.color.cyan, "ce mois-ci", ref);
+        tvStatMonth = ref[0];
+        LinearLayout t3 = statTile(R.color.violet, "aujourd'hui", ref);
+        tvStatToday = ref[0];
+        tiles.addView(t1, lp(0, WRAP, 0, 0, 8, 0));
+        tiles.addView(t2, lp(0, WRAP, 0, 0, 8, 0));
+        tiles.addView(t3, lp(0, WRAP, 0, 0, 0, 0));
+        ((LinearLayout.LayoutParams) t1.getLayoutParams()).weight = 1f;
+        ((LinearLayout.LayoutParams) t2.getLayoutParams()).weight = 1f;
+        ((LinearLayout.LayoutParams) t3.getLayoutParams()).weight = 1f;
+        tiles.setLayoutParams(lp(MATCH, WRAP, 0, 4, 0, 14));
+        return tiles;
     }
 
     private View buildNewTokenCard() {
@@ -330,14 +502,11 @@ public class AdminActivity extends Activity {
         String[] modeNames = {"Durée après activation", "Date limite"};
         for (int i = 0; i < 2; i++) {
             final boolean until = i == 1;
-            TextView chip = text(modeNames[i], 13, R.color.text, true);
-            chip.setGravity(Gravity.CENTER);
-            chip.setPadding(dp(4), dp(10), dp(4), dp(10));
-            chip.setClickable(true);
+            TextView chip = chip(modeNames[i], 13);
             chip.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { setMode(until); }
             });
-            LinearLayout.LayoutParams p = lp(0, WRAP, i == 0 ? 0 : 3, 0, i == 0 ? 3 : 0, 0);
+            LinearLayout.LayoutParams p = lp(0, WRAP, i == 0 ? 0 : 4, 0, i == 0 ? 4 : 0, 0);
             p.weight = 1f;
             modeRow.addView(chip, p);
             modeChips[i] = chip;
@@ -352,10 +521,7 @@ public class AdminActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         for (int i = 0; i < PRESETS.length; i++) {
             final int d = PRESETS[i];
-            TextView chip = text(d + " j", 14, R.color.text, true);
-            chip.setGravity(Gravity.CENTER);
-            chip.setPadding(dp(4), dp(10), dp(4), dp(10));
-            chip.setClickable(true);
+            TextView chip = chip(d + " J", 14);
             chip.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { selectPreset(d); }
             });
@@ -367,13 +533,13 @@ public class AdminActivity extends Activity {
         durationBox.addView(row, new LinearLayout.LayoutParams(MATCH, WRAP));
         etDays = field("ou saisissez un nombre de jours", true, false);
         durationBox.addView(etDays, lp(MATCH, WRAP, 0, 10, 0, 0));
-        etDays.addTextChangedListener(new android.text.TextWatcher() {
+        etDays.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c2) { }
             @Override public void onTextChanged(CharSequence s, int a, int b, int c2) { }
-            @Override public void afterTextChanged(android.text.Editable e) { highlightChips(); }
+            @Override public void afterTextChanged(Editable e) { highlightChips(); }
         });
-        durationBox.addView(text("Les jours comptent à partir de l'activation. Un jeton jamais utilisé n'expire pas. "
-                + "Usage unique par téléphone.", 11, R.color.muted, false), lp(MATCH, WRAP, 0, 8, 0, 0));
+        durationBox.addView(hint("Les jours comptent à partir de l'activation. Un jeton jamais utilisé n'expire pas. "
+                + "Usage unique par téléphone."));
         k.addView(durationBox);
 
         // ---- mode 2 : valable jusqu'a une date (meme pour les clients deja actifs ou neufs) ----
@@ -382,7 +548,7 @@ public class AdminActivity extends Activity {
         dateBox.addView(label("Dernier jour valable (inclus)"));
         tvUntil = text("", 16, R.color.cyan, true);
         tvUntil.setGravity(Gravity.CENTER);
-        tvUntil.setBackground(rounded(c(R.color.field), 12, c(R.color.cyan), 1));
+        tvUntil.setBackground(cut(c(R.color.field), c(R.color.cyan), 1, 8));
         tvUntil.setPadding(dp(12), dp(14), dp(12), dp(14));
         tvUntil.setClickable(true);
         tvUntil.setOnClickListener(new View.OnClickListener() {
@@ -395,11 +561,7 @@ public class AdminActivity extends Activity {
         final long[] qd = {endOfMonthEpochDay(0), endOfMonthEpochDay(1), endOfYearEpochDay()};
         for (int i = 0; i < 3; i++) {
             final long day = qd[i];
-            TextView chip = text(qn[i], 12, R.color.text, true);
-            chip.setGravity(Gravity.CENTER);
-            chip.setBackground(rounded(c(R.color.field), 12, c(R.color.border), 1));
-            chip.setPadding(dp(4), dp(10), dp(4), dp(10));
-            chip.setClickable(true);
+            TextView chip = chip(qn[i], 12);
             chip.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { setUntil(day); }
             });
@@ -408,9 +570,8 @@ public class AdminActivity extends Activity {
             quick.addView(chip, p);
         }
         dateBox.addView(quick, lp(MATCH, WRAP, 0, 8, 0, 0));
-        dateBox.addView(text("Le jeton cesse de marcher après cette date, pour TOUS les téléphones (nouveaux ou déjà "
-                + "activés). Idéal à partager à plusieurs : la date compte, pas le jour d'activation.", 11, R.color.muted, false),
-                lp(MATCH, WRAP, 0, 8, 0, 0));
+        dateBox.addView(hint("Le jeton cesse de marcher après cette date, pour TOUS les téléphones (nouveaux ou déjà "
+                + "activés). Idéal à partager à plusieurs : la date compte, pas le jour d'activation."));
         k.addView(dateBox);
 
         k.addView(label("Note sur le client (facultatif)"));
@@ -421,9 +582,11 @@ public class AdminActivity extends Activity {
         etDevice = field("ex. A1B2-C3D4 : le jeton ne marchera que sur ce téléphone", false, false);
         k.addView(etDevice);
 
-        k.addView(primaryButton("GÉNÉRER LE JETON", R.color.cyan, R.color.green, new View.OnClickListener() {
+        k.addView(primaryButton("Générer le jeton", R.color.cyan, R.color.green, new View.OnClickListener() {
             @Override public void onClick(View v) { onGenerate(); }
         }));
+        k.addView(hint("Génération 2 : fonctionne avec AfreeBot " + MIN_BOT + " ou plus récent. Les anciens jetons "
+                + "ne sont plus acceptés par cette version."));
         return k;
     }
 
@@ -431,12 +594,7 @@ public class AdminActivity extends Activity {
         untilMode = until;
         durationBox.setVisibility(until ? View.GONE : View.VISIBLE);
         dateBox.setVisibility(until ? View.VISIBLE : View.GONE);
-        for (int i = 0; i < 2; i++) {
-            boolean on = (i == 1) == until;
-            modeChips[i].setBackground(rounded(on ? c(R.color.cyan) : c(R.color.field), 12,
-                    on ? c(R.color.cyan) : c(R.color.border), 1));
-            modeChips[i].setTextColor(on ? c(R.color.ink) : c(R.color.text));
-        }
+        for (int i = 0; i < 2; i++) styleChip(modeChips[i], (i == 1) == until, R.color.cyan);
     }
 
     private void setUntil(long epochDay) {
@@ -457,12 +615,7 @@ public class AdminActivity extends Activity {
 
     private void highlightChips() {
         int cur = parseDays();
-        for (int i = 0; i < PRESETS.length; i++) {
-            boolean on = cur == PRESETS[i];
-            chips[i].setBackground(rounded(on ? c(R.color.cyan) : c(R.color.field), 12,
-                    on ? c(R.color.cyan) : c(R.color.border), 1));
-            chips[i].setTextColor(on ? c(R.color.ink) : c(R.color.text));
-        }
+        for (int i = 0; i < PRESETS.length; i++) styleChip(chips[i], cur == PRESETS[i], R.color.cyan);
     }
 
     private int parseDays() {
@@ -473,16 +626,18 @@ public class AdminActivity extends Activity {
         }
     }
 
+    // ---- Resultat ----
+
     private View buildResultCard() {
         resultCard = card();
         resultCard.addView(sectionTitle("Jeton prêt", R.color.green));
         tvSummary = text("", 13, R.color.muted, false);
         resultCard.addView(tvSummary);
-        tvToken = text("", 13, R.color.text, false);
+        tvToken = text("", 14, R.color.text, false);
         tvToken.setTypeface(Typeface.MONOSPACE);
         tvToken.setTextIsSelectable(true);
-        tvToken.setBackground(rounded(c(R.color.field), 12, c(R.color.green), 1));
-        tvToken.setPadding(dp(12), dp(12), dp(12), dp(12));
+        tvToken.setBackground(cut(c(R.color.field), c(R.color.green), 1, 10));
+        tvToken.setPadding(dp(14), dp(14), dp(14), dp(14));
         resultCard.addView(tvToken, lp(MATCH, WRAP, 0, 10, 0, 0));
         resultCard.addView(outlineButton("Copier le jeton", R.color.green, new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -490,7 +645,7 @@ public class AdminActivity extends Activity {
                 toast("Jeton copié");
             }
         }));
-        resultCard.addView(primaryButton("ENVOYER (WhatsApp, SMS…)", R.color.green, R.color.cyan, new View.OnClickListener() {
+        resultCard.addView(primaryButton("Envoyer (WhatsApp, SMS…)", R.color.green, R.color.cyan, new View.OnClickListener() {
             @Override public void onClick(View v) { share(shareText(lastToken, lastDays, lastUntil, lastBound)); }
         }));
         resultCard.setVisibility(View.GONE);
@@ -500,8 +655,8 @@ public class AdminActivity extends Activity {
     private String shareText(String token, int days, long until, boolean bound) {
         String what = until > 0 ? "valable jusqu'au " + fmtDay(until) + " inclus" : days + " jours";
         return "Votre jeton AfreeBot (" + what + ") :\n\n" + token + "\n\n"
-                + "1. Ouvrez AfreeBot\n"
-                + "2. Dans « Licence », collez le jeton\n"
+                + "1. Mettez AfreeBot à jour (version " + MIN_BOT + " ou plus récente)\n"
+                + "2. Ouvrez AfreeBot, dans « Licence » collez le jeton\n"
                 + "3. Touchez « Activer le jeton »\n\n"
                 + (until > 0
                 ? "Ce jeton ne fonctionne plus après le " + fmtDay(until) + "."
@@ -548,9 +703,9 @@ public class AdminActivity extends Activity {
             String token = untilMode
                     ? LicenseCodec.createUntil(keys.privateKey(), id, until, tag)
                     : LicenseCodec.create(keys.privateKey(), id, days, tag);
-            // controle immediat : le jeton doit etre accepte par notre propre cle publique
+            // controle immediat : le jeton doit etre accepte par notre propre cle publique, en generation 2
             LicenseCodec.Result chk = LicenseCodec.verify(keys.publicKey(), token);
-            boolean good = chk.code == LicenseCodec.OK
+            boolean good = chk.code == LicenseCodec.OK && !chk.token.legacy
                     && (untilMode ? chk.token.absolute && chk.token.untilEpochDay == until
                     : !chk.token.absolute && chk.token.days == days);
             if (!good) {
@@ -565,15 +720,44 @@ public class AdminActivity extends Activity {
             tvSummary.setText((until > 0 ? "Valable jusqu'au " + fmtDay(until) + " inclus"
                     : days + " jours après activation")
                     + " · " + (lastBound ? "lié à l'appareil " + devCode : "utilisable sur n'importe quel appareil")
-                    + (until > 0 ? " · partageable" : " · usage unique"));
+                    + (until > 0 ? " · partageable" : " · usage unique") + " · génération 2");
             tvToken.setText(token);
             resultCard.setVisibility(View.VISIBLE);
             copy("Jeton AfreeBot", token);
             toast("Jeton créé et copié");
             refreshHistory();
+            refreshStats();
         } catch (Exception e) {
             toast("Échec : " + e.getMessage());
         }
+    }
+
+    // ---- Statistiques ----
+
+    private void refreshStats() {
+        long total = histPrefs.getLong("count_total", 0L);
+        long month = 0L;
+        long today = 0L;
+        try {
+            JSONArray a = new JSONArray(histPrefs.getString("items", "[]"));
+            if (total < a.length()) total = a.length();      // historique d'avant le compteur
+            Calendar cal = Calendar.getInstance();
+            cal.set(Calendar.HOUR_OF_DAY, 0);
+            cal.set(Calendar.MINUTE, 0);
+            cal.set(Calendar.SECOND, 0);
+            cal.set(Calendar.MILLISECOND, 0);
+            long startDay = cal.getTimeInMillis();
+            cal.set(Calendar.DAY_OF_MONTH, 1);
+            long startMonth = cal.getTimeInMillis();
+            for (int i = 0; i < a.length(); i++) {
+                long ts = a.getJSONObject(i).optLong("ts", 0L);
+                if (ts >= startMonth) month++;
+                if (ts >= startDay) today++;
+            }
+        } catch (Exception ignored) { }
+        tvStatTotal.setText(String.valueOf(total));
+        tvStatMonth.setText(String.valueOf(month));
+        tvStatToday.setText(String.valueOf(today));
     }
 
     // ---- Historique ----
@@ -581,19 +765,33 @@ public class AdminActivity extends Activity {
     private View buildHistoryCard() {
         LinearLayout k = card();
         k.addView(sectionTitle("Historique", R.color.violet));
-        TextView hint = text("Touchez un jeton pour le copier, maintenez pour l'envoyer.", 12, R.color.muted, false);
-        k.addView(hint);
+        k.addView(text("Touchez un jeton pour le copier, l'envoyer ou le supprimer de la liste.", 12, R.color.muted, false));
+        etSearch = field("Rechercher (note, appareil, jeton)", false, false);
+        etSearch.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c2) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c2) { }
+            @Override public void afterTextChanged(Editable e) { refreshHistory(); }
+        });
+        k.addView(etSearch, lp(MATCH, WRAP, 0, 10, 0, 0));
         historyBox = new LinearLayout(this);
         historyBox.setOrientation(LinearLayout.VERTICAL);
-        k.addView(historyBox, lp(MATCH, WRAP, 0, 8, 0, 0));
-        k.addView(outlineButton("Effacer l'historique", R.color.red, new View.OnClickListener() {
+        k.addView(historyBox, lp(MATCH, WRAP, 0, 10, 0, 0));
+        k.addView(outlineButton("Copier tout l'historique (texte)", R.color.violet, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                copy("Historique AfreeBot Admin", exportHistory());
+                toast("Historique copié");
+            }
+        }));
+        k.addView(ghostButton("Effacer l'historique", new View.OnClickListener() {
             @Override public void onClick(View v) {
                 new AlertDialog.Builder(AdminActivity.this)
                         .setTitle("Effacer l'historique ?")
-                        .setMessage("Les jetons déjà envoyés restent valides ; seule la liste de cet écran est effacée.")
+                        .setMessage("Les jetons déjà envoyés restent valides ; seule la liste de cet écran est effacée "
+                                + "(le compteur « jetons créés » est conservé).")
                         .setPositiveButton("Effacer", (d, w) -> {
                             histPrefs.edit().remove("items").apply();
                             refreshHistory();
+                            refreshStats();
                         })
                         .setNegativeButton("Annuler", null)
                         .show();
@@ -615,49 +813,116 @@ public class AdminActivity extends Activity {
             o.put("ts", System.currentTimeMillis());
             out.put(o);
             for (int i = 0; i < old.length() && out.length() < HISTORY_MAX; i++) out.put(old.get(i));
+            long total = Math.max(histPrefs.getLong("count_total", 0L), old.length()) + 1;
+            histPrefs.edit().putString("items", out.toString()).putLong("count_total", total).apply();
+        } catch (Exception ignored) { }
+    }
+
+    private void removeHistory(String token) {
+        try {
+            JSONArray old = new JSONArray(histPrefs.getString("items", "[]"));
+            JSONArray out = new JSONArray();
+            for (int i = 0; i < old.length(); i++) {
+                JSONObject o = old.getJSONObject(i);
+                if (!token.equals(o.optString("t", ""))) out.put(o);
+            }
             histPrefs.edit().putString("items", out.toString()).apply();
         } catch (Exception ignored) { }
+    }
+
+    private String exportHistory() {
+        StringBuilder sb = new StringBuilder("AfreeBot Admin - historique des jetons\n");
+        try {
+            JSONArray a = new JSONArray(histPrefs.getString("items", "[]"));
+            SimpleDateFormat f = new SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.FRANCE);
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                long until = o.optLong("u", 0L);
+                sb.append('\n').append(f.format(new Date(o.getLong("ts")))).append(" | ")
+                        .append(until > 0 ? "jusqu'au " + fmtDay(until) : o.getInt("d") + " j")
+                        .append(" | ").append(o.optString("n", "")).append(" | ").append(o.optString("v", ""))
+                        .append(" | ").append(o.getString("t"));
+            }
+        } catch (Exception ignored) { }
+        return sb.toString();
     }
 
     private void refreshHistory() {
         historyBox.removeAllViews();
         try {
             JSONArray a = new JSONArray(histPrefs.getString("items", "[]"));
+            String q = etSearch == null ? "" : etSearch.getText().toString().trim().toLowerCase(Locale.ROOT);
             if (a.length() == 0) {
                 historyBox.addView(text("Aucun jeton pour l'instant.", 13, R.color.muted, false));
                 return;
             }
             SimpleDateFormat f = new SimpleDateFormat("dd/MM HH:mm", Locale.FRANCE);
+            int shown = 0;
             for (int i = 0; i < a.length(); i++) {
                 final JSONObject o = a.getJSONObject(i);
                 final String token = o.getString("t");
                 final int days = o.getInt("d");
                 final long until = o.optLong("u", 0L);
-                String note = o.optString("n", "");
-                String dev = o.optString("v", "");
-                String line1 = (until > 0 ? "jusqu'au " + fmtDay(until) : days + " j") + (note.isEmpty() ? "" : " · " + note) + (dev.isEmpty() ? "" : " · lié " + dev);
-                TextView row = text(line1 + "\n" + f.format(new Date(o.getLong("ts"))) + " · " + token.substring(0, 17) + "…",
-                        13, R.color.text, false);
-                row.setBackground(rounded(c(R.color.field), 12, c(R.color.border), 1));
+                final String note = o.optString("n", "");
+                final String dev = o.optString("v", "");
+                if (!q.isEmpty() && !(note + " " + dev + " " + token).toLowerCase(Locale.ROOT).contains(q)) continue;
+                shown++;
+
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.VERTICAL);
+                row.setBackground(ripple(cut(c(R.color.field), c(R.color.border), 1, 8)));
                 row.setPadding(dp(12), dp(10), dp(12), dp(10));
                 row.setClickable(true);
+
+                LinearLayout tags = new LinearLayout(this);
+                tags.setOrientation(LinearLayout.HORIZONTAL);
+                tags.setGravity(Gravity.CENTER_VERTICAL);
+                tags.addView(tag(until > 0 ? "jusqu'au " + fmtDay(until) : days + " j", until > 0 ? R.color.amber : R.color.cyan));
+                if (!dev.isEmpty()) tags.addView(tag("lié " + dev, R.color.pink), lp(WRAP, WRAP, 6, 0, 0, 0));
+                if (LicenseCodec.generationOf(token) == 1) {
+                    tags.addView(tag("ancien · refusé", R.color.red), lp(WRAP, WRAP, 6, 0, 0, 0));
+                }
+                row.addView(tags);
+                if (!note.isEmpty()) {
+                    TextView tn = text(note, 14, R.color.text, true);
+                    tn.setPadding(0, dp(6), 0, 0);
+                    row.addView(tn);
+                }
+                TextView meta = text(f.format(new Date(o.getLong("ts"))) + " · " + token.substring(0, 17) + "…",
+                        11, R.color.muted, false);
+                meta.setPadding(0, dp(4), 0, 0);
+                row.addView(meta);
+
                 row.setOnClickListener(new View.OnClickListener() {
-                    @Override public void onClick(View v) {
-                        copy("Jeton AfreeBot", token);
-                        toast("Jeton copié");
-                    }
-                });
-                row.setOnLongClickListener(new View.OnLongClickListener() {
-                    @Override public boolean onLongClick(View v) {
-                        share(shareText(token, days, until, !o.optString("v", "").isEmpty()));
-                        return true;
-                    }
+                    @Override public void onClick(View v) { historyActions(token, days, until, note, dev); }
                 });
                 historyBox.addView(row, lp(MATCH, WRAP, 0, 0, 0, 8));
             }
+            if (shown == 0) historyBox.addView(text("Aucun résultat.", 13, R.color.muted, false));
         } catch (Exception e) {
             historyBox.addView(text("Historique illisible.", 13, R.color.red, false));
         }
+    }
+
+    private void historyActions(final String token, final int days, final long until, final String note, final String dev) {
+        String title = (until > 0 ? "Jusqu'au " + fmtDay(until) : days + " jours") + (note.isEmpty() ? "" : " · " + note);
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setItems(new String[]{"Copier le jeton", "Envoyer…", "Supprimer de l'historique"},
+                        (d, which) -> {
+                            if (which == 0) {
+                                copy("Jeton AfreeBot", token);
+                                toast("Jeton copié");
+                            } else if (which == 1) {
+                                share(shareText(token, days, until, !dev.isEmpty()));
+                            } else {
+                                removeHistory(token);
+                                refreshHistory();
+                                refreshStats();
+                            }
+                        })
+                .setNegativeButton("Fermer", null)
+                .show();
     }
 
     // ---- Verification ----
@@ -665,7 +930,7 @@ public class AdminActivity extends Activity {
     private View buildVerifyCard() {
         LinearLayout k = card();
         k.addView(sectionTitle("Vérifier un jeton", R.color.amber));
-        k.addView(text("Utile au support : contrôle qu'un jeton est authentique et sa durée.", 12, R.color.muted, false));
+        k.addView(text("Utile au support : contrôle qu'un jeton est authentique, sa génération et sa durée.", 12, R.color.muted, false));
         etVerify = field("Collez un jeton ici", false, true);
         k.addView(etVerify, lp(MATCH, WRAP, 0, 8, 0, 0));
         k.addView(outlineButton("Vérifier", R.color.amber, new View.OnClickListener() {
@@ -689,6 +954,9 @@ public class AdminActivity extends Activity {
                         : "Durée : " + r.token.days + " jours après activation") + "\n"
                         + "Appareil : " + (r.token.isDeviceBound()
                         ? "lié au code " + LicenseCodec.deviceCode(r.token.device) : "tout appareil") + "\n"
+                        + "Génération : " + (r.token.legacy
+                        ? "1 (ANCIEN) : refusé par AfreeBot " + MIN_BOT + " et plus. Créez un nouveau jeton."
+                        : "2 (actuel) : accepté par AfreeBot " + MIN_BOT + " et plus.") + "\n"
                         + "Identifiant : " + r.token.idHex() + "\n\n"
                         + "Cette application ne peut pas savoir si le jeton a déjà été utilisé : "
                         + "c'est le téléphone du client qui s'en souvient.";
@@ -703,38 +971,85 @@ public class AdminActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Résultat").setMessage(msg).setPositiveButton("OK", null).show();
     }
 
+    // ---- Regles de la licence ----
+
+    private View buildRulesCard() {
+        LinearLayout k = card();
+        k.addView(sectionTitle("Règles de la licence", R.color.blue));
+        String[] rules = {
+                "AfreeBot " + MIN_BOT + " et plus n'accepte QUE les jetons de génération 2 (créés ici). Les jetons "
+                        + "distribués avant sont refusés : « jeton d'une ancienne génération ».",
+                "Une licence déjà activée sur un téléphone continue jusqu'à sa date de fin.",
+                "Durée : les jours commencent à l'activation, usage unique par téléphone, cumul si une licence court encore.",
+                "Date limite : valable jusqu'au jour choisi (inclus) pour tous les téléphones ; le ressaisir ne rallonge rien.",
+                "Un jeton lié à un code appareil est refusé sur un autre téléphone.",
+                "Les anciennes versions d'AfreeBot (avant " + MIN_BOT + ") ne lisent pas les jetons de génération 2 : "
+                        + "le client doit mettre l'application à jour."
+        };
+        for (String r : rules) {
+            TextView t = text("•  " + r, 12, R.color.muted, false);
+            t.setPadding(0, dp(4), 0, dp(2));
+            k.addView(t);
+        }
+        return k;
+    }
+
     // ---- Cle de signature ----
 
     private View buildKeyCard() {
         LinearLayout k = card();
-        k.addView(sectionTitle("Clé de signature", R.color.pink));
-        k.addView(text("La clé PUBLIQUE se copie une seule fois dans AfreeBot. La clé PRIVÉE ne doit jamais être partagée.",
-                12, R.color.muted, false));
+        keyToggle = text("", 15, R.color.text, true);
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setClickable(true);
+        View sec = sectionTitle("Clé de signature", R.color.pink);
+        sec.setPadding(0, 0, 0, 0);
+        head.addView(sec, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        keyToggle.setTextColor(c(R.color.pink));
+        keyToggle.setText("AFFICHER");
+        keyToggle.setTextSize(12);
+        head.addView(keyToggle);
+        k.addView(head);
+
+        keyBody = new LinearLayout(this);
+        keyBody.setOrientation(LinearLayout.VERTICAL);
+        keyBody.setVisibility(View.GONE);
+        keyBody.addView(hint("La clé PUBLIQUE se copie une seule fois dans AfreeBot. La clé PRIVÉE ne doit jamais être partagée."));
         TextView pub = text(keys.publicB64(), 10, R.color.text, false);
         pub.setTypeface(Typeface.MONOSPACE);
         pub.setTextIsSelectable(true);
-        pub.setBackground(rounded(c(R.color.field), 12, c(R.color.border), 1));
+        pub.setBackground(cut(c(R.color.field), c(R.color.border), 1, 8));
         pub.setPadding(dp(10), dp(8), dp(10), dp(8));
-        k.addView(pub, lp(MATCH, WRAP, 0, 8, 0, 0));
+        keyBody.addView(pub, lp(MATCH, WRAP, 0, 8, 0, 0));
 
-        k.addView(outlineButton("Copier la commande Termux (installer la clé dans AfreeBot)", R.color.cyan, new View.OnClickListener() {
+        keyBody.addView(outlineButton("Copier la commande Termux (installer la clé dans AfreeBot)", R.color.cyan, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 copy("Commande Termux", termuxCommand());
                 toast("Commande copiée : collez-la dans Termux");
             }
         }));
-        k.addView(outlineButton("Copier la clé publique seule", R.color.cyan, new View.OnClickListener() {
+        keyBody.addView(outlineButton("Copier la clé publique seule", R.color.cyan, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 copy("Clé publique", keys.publicB64());
                 toast("Clé publique copiée");
             }
         }));
-        k.addView(outlineButton("Sauvegarder la clé privée", R.color.amber, new View.OnClickListener() {
+        keyBody.addView(outlineButton("Sauvegarder la clé privée", R.color.amber, new View.OnClickListener() {
             @Override public void onClick(View v) { onBackup(); }
         }));
-        k.addView(outlineButton("Restaurer une sauvegarde", R.color.red, new View.OnClickListener() {
+        keyBody.addView(outlineButton("Restaurer une sauvegarde", R.color.red, new View.OnClickListener() {
             @Override public void onClick(View v) { onRestore(); }
         }));
+        k.addView(keyBody);
+
+        head.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean open = keyBody.getVisibility() != View.VISIBLE;
+                keyBody.setVisibility(open ? View.VISIBLE : View.GONE);
+                keyToggle.setText(open ? "MASQUER" : "AFFICHER");
+            }
+        });
         return k;
     }
 
@@ -769,7 +1084,7 @@ public class AdminActivity extends Activity {
                 .setPositiveButton("Restaurer", (d, w) -> {
                     String err = keys.importBackup(e.getText().toString());
                     if (err == null) {
-                        pillText.setText("Clé restaurée · empreinte " + keys.fingerprint());
+                        pillText.setText("CLÉ RESTAURÉE · EMPREINTE " + keys.fingerprint());
                         toast("Clé restaurée. Rouvrez l'application pour actualiser l'écran.");
                     } else {
                         toast(err);

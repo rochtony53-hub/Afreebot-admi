@@ -3,6 +3,18 @@
 Application Android **réservée à l'administrateur** : elle fabrique les **jetons de licence** d'AfreeBot.
 Elle ne fait rien d'autre. (Dépôt `Afreebot-admi`, à garder **privé**.)
 
+## Version 2.0 : jetons de génération 2 et nouvelle interface
+
+- **Génération 2** : l'Admin crée désormais des jetons de format `3` (durée) et `4` (date limite). **AfreeBot 1.9.18 et plus** n'accepte
+  que ces jetons : les jetons distribués avant (format `1`/`2`) sont refusés avec le message « jeton d'une ancienne génération ».
+  Une licence déjà activée sur un téléphone continue jusqu'à sa date de fin.
+- Conséquence : un jeton de génération 2 n'est pas lisible par une ancienne version d'AfreeBot (« jeton illisible ») : le client doit
+  d'abord mettre l'application à jour. Le message d'envoi (WhatsApp / SMS) le rappelle.
+- **Vérifier un jeton** indique maintenant la génération (1 = ancien, refusé ; 2 = actuel).
+- **Interface** reprise du style AfreeBot : coins coupés, néon, titres espacés ; statistiques (jetons créés, ce mois-ci, aujourd'hui) ;
+  historique de 300 jetons avec recherche, étiquettes (durée / date / appareil lié / ancien), actions copier-envoyer-supprimer et export texte ;
+  règles de la licence ; clé de signature repliable.
+
 ## Mise en route (une seule fois)
 
 1. Poussez ce dépôt sur GitHub, puis `bash setup-signing.sh` dans Termux (clé de signature de l'APK + secrets).
@@ -29,7 +41,7 @@ Règles (appliquées par AfreeBot) :
 - jeton à **date limite** : valable jusqu'à la date, quelle que soit l'activation ; le ressaisir ne rallonge rien ;
 - un jeton lié à un appareil est refusé sur un autre téléphone.
 
-Les jetons à date limite exigent AfreeBot **1.6.0 ou plus** (les versions plus anciennes affichent « jeton illisible »).
+Tous les jetons créés par cette version (génération 2) exigent AfreeBot **1.9.18 ou plus** (les versions plus anciennes affichent « jeton illisible »).
 
 **Vérifier un jeton** (support) : contrôle qu'il est authentique, sa durée et s'il est lié à un appareil.
 
@@ -37,7 +49,7 @@ Les jetons à date limite exigent AfreeBot **1.6.0 ou plus** (les versions plus 
 
 - Un jeton est signé avec la clé privée ; AfreeBot ne contient que la clé publique : il vérifie, il ne peut pas fabriquer.
 - Ne partagez jamais la sauvegarde `AFB1:…` ni cet APK.
-- Les jetons déjà envoyés restent valides si vous effacez l'historique.
+- Effacer l'historique ne change rien aux jetons déjà envoyés (ils restent valides tant qu'ils respectent les règles ci-dessus).
 
 ## Tests
 
