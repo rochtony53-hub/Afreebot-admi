@@ -1,0 +1,15 @@
+-- Base D1 « afreebot-admin » : un enregistrement par jeton cree (le jeton lui-meme n'est JAMAIS stocke,
+-- seulement son identifiant, le code appareil et les dates : le serveur ne peut donc pas fabriquer de jeton).
+CREATE TABLE IF NOT EXISTS tokens (
+  id         TEXT PRIMARY KEY,               -- identifiant du jeton (hex)
+  admin      TEXT NOT NULL,                  -- nom de l'admin qui l'a cree
+  device     TEXT NOT NULL,                  -- code appareil du client, ex. A1B2-C3D4
+  until_day  INTEGER NOT NULL,               -- dernier jour valable (jours depuis 1970-01-01)
+  units      INTEGER NOT NULL DEFAULT 144,   -- heure limite en tranches de 10 min (144 = fin de journee)
+  days       INTEGER NOT NULL DEFAULT 0,     -- nombre de jours vendus (de la creation a la date limite)
+  note       TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL                -- ms epoch
+);
+CREATE INDEX IF NOT EXISTS idx_tokens_admin   ON tokens(admin, created_at);
+CREATE INDEX IF NOT EXISTS idx_tokens_created ON tokens(created_at);
+CREATE INDEX IF NOT EXISTS idx_tokens_device  ON tokens(device);

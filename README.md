@@ -3,6 +3,12 @@
 Application Android **réservée à l'administrateur** : elle fabrique les **jetons de licence** d'AfreeBot.
 Elle ne fait rien d'autre. (Dépôt `Afreebot-admi`, à garder **privé**.)
 
+## Version 2.2 : heure limite + compteur cloud de l'équipe
+
+- **Heure limite** : choisissez « jusqu'à 23h » (ou une autre heure, par tranche de 10 min) pour le dernier jour. Le jeton s'arrête à cette heure précise. Sans heure : jusqu'à minuit comme avant. Il faut **AfreeBot 1.9.22 ou plus** pour un jeton à heure limite.
+- **Compteur cloud** (Cloudflare Workers + D1, dossier `cloud/` avec le mode d'emploi) : chaque jeton créé est enregistré (identifiant, code appareil, jours, date/heure limite, note ; jamais le jeton lui-même). Le principal voit les totaux par admin et par jour et la liste des jetons de tous les admins ; les autres admins ne voient que les leurs. Sans réseau, l'envoi est mis en attente puis repris.
+- Nouvelle permission : INTERNET (uniquement vers votre Worker).
+
 ## Version 2.1 : jeton unique, lié à l'appareil, à date limite
 
 - **Code appareil obligatoire** : le client le copie dans AfreeBot > Licence (« Code appareil »). Le jeton ne s'active que sur ce téléphone ; un autre téléphone le refuse. Plus de jeton public.

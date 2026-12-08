@@ -3,6 +3,7 @@ package mg.afreebot.admin;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
+import android.app.TimePickerDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -56,12 +57,15 @@ public class AdminActivity extends Activity {
     private static final long DAY_MS = 86400000L;
     /** Premiere version d'AfreeBot qui n'accepte QUE les jetons de generation 2. */
     private static final String MIN_BOT = "1.9.19";
+    /** Premiere version d'AfreeBot qui comprend l'HEURE limite d'un jeton. */
+    private static final String MIN_BOT_HOUR = "1.9.22";
 
     private static final Typeface GX = Typeface.create("sans-serif-condensed", Typeface.NORMAL);
     private static final Typeface GX_BOLD = Typeface.create("sans-serif-condensed", Typeface.BOLD);
 
     private AdminKeys keys;
     private SharedPreferences histPrefs;
+    private CloudSync cloud;
 
     // ---- Accueil / statistiques ----
     private TextView tvStatTotal;
@@ -81,6 +85,9 @@ public class AdminActivity extends Activity {
     private TextView tvEndPreview;
     private boolean untilMode;
     private long untilEpochDay;
+    private int endUnits = LicenseCodec.UNITS_PER_DAY;     // heure limite du dernier jour (10 min ; 144 = fin de journee)
+    private TextView tvHour;
+    private final TextView[] hourChips = new TextView[4];
 
     // ---- Resultat ----
     private LinearLayout resultCard;
@@ -89,6 +96,7 @@ public class AdminActivity extends Activity {
     private String lastToken = "";
     private int lastDays;
     private long lastUntil;       // > 0 : jeton a date limite
+    private int lastUnits = LicenseCodec.UNITS_PER_DAY;
     private boolean lastBound;
 
     // ---- Historique / verification / cle ----
@@ -107,6 +115,7 @@ public class AdminActivity extends Activity {
         super.onCreate(savedInstanceState);
         keys = new AdminKeys(this);
         histPrefs = getSharedPreferences("afreebot_admin_history", MODE_PRIVATE);
+        cloud = new CloudSync(this);
         try {
             keys.ensure();
         } catch (Exception e) {
@@ -116,8 +125,10 @@ public class AdminActivity extends Activity {
         selectPreset(30);
         setUntil(endOfMonthEpochDay(0));
         setMode(false);
+        setUnits(LicenseCodec.UNITS_PER_DAY);
         refreshHistory();
         refreshStats();
+        refreshCloud();
         pillText.setText("CLÉ PRÊTE · EMPREINTE " + keys.fingerprint());
     }
 
@@ -141,6 +152,17 @@ public class AdminActivity extends Activity {
     private static String fmtDay(long epochDay) {
         int[] d = ymd(epochDay);
         return String.format(Locale.FRANCE, "%02d/%02d/%04d", d[2], d[1] + 1, d[0]);
+    }
+
+    /** « 30/12/2026 » ou « 30/12/2026 à 23:00 » selon l'heure limite (144 = fin de journee). */
+    private static String fmtEnd(long epochDay, int units) {
+        if (units >= LicenseCodec.UNITS_PER_DAY) return fmtDay(epochDay);
+        return fmtDay(epochDay) + " à " + fmtUnits(units);
+    }
+
+    private static String fmtUnits(int units) {
+        int min = units * 10;
+        return String.format(Locale.FRANCE, "%02d:%02d", (min / 60) % 24, min % 60);
     }
 
     private static long todayEpochDay() {
@@ -404,6 +426,7 @@ public class AdminActivity extends Activity {
 
         root.addView(buildHeader());
         root.addView(buildStats());
+        root.addView(buildCloudCard());
         root.addView(buildNewTokenCard());
         root.addView(buildResultCard());
         root.addView(buildHistoryCard());
@@ -577,6 +600,37 @@ public class AdminActivity extends Activity {
         dateBox.addView(hint("Le jeton cesse de marcher après cette date, même si le client réinstalle l'application."));
         k.addView(dateBox);
 
+        // ---- heure limite du dernier jour ----
+        k.addView(label("Heure limite (dernier jour)"));
+        tvHour = text("", 16, R.color.amber, true);
+        tvHour.setGravity(Gravity.CENTER);
+        tvHour.setBackground(cut(c(R.color.field), c(R.color.amber), 1, 8));
+        tvHour.setPadding(dp(12), dp(14), dp(12), dp(14));
+        tvHour.setClickable(true);
+        tvHour.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { pickHour(); }
+        });
+        k.addView(tvHour, new LinearLayout.LayoutParams(MATCH, WRAP));
+        LinearLayout hrow = new LinearLayout(this);
+        hrow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] hn = {"Fin de journée", "23h", "20h", "18h"};
+        final int[] hu = {LicenseCodec.UNITS_PER_DAY, 138, 120, 108};
+        for (int i = 0; i < 4; i++) {
+            final int u = hu[i];
+            TextView chip = chip(hn[i], 12);
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { setUnits(u); }
+            });
+            LinearLayout.LayoutParams p = lp(0, WRAP, i == 0 ? 0 : 3, 0, i == 3 ? 0 : 3, 0);
+            p.weight = 1f;
+            hrow.addView(chip, p);
+            hourChips[i] = chip;
+        }
+        k.addView(hrow, lp(MATCH, WRAP, 0, 8, 0, 0));
+        k.addView(hint("Sans heure : le jeton marche jusqu'à minuit (lu par AfreeBot " + MIN_BOT + "+). Avec une heure : "
+                + "il s'arrête à cette heure précise ce jour-là (heure du téléphone du client, vérifiée en ligne) ; "
+                + "il faut AfreeBot " + MIN_BOT_HOUR + " ou plus."));
+
         k.addView(label("Note sur le client (facultatif)"));
         etNote = field("ex. Rakoto — Mahajanga", false, false);
         k.addView(etNote);
@@ -601,6 +655,25 @@ public class AdminActivity extends Activity {
         for (int i = 0; i < 2; i++) styleChip(modeChips[i], (i == 1) == until, R.color.cyan);
     }
 
+    private void setUnits(int units) {
+        endUnits = units;
+        if (tvHour != null) {
+            tvHour.setText(units >= LicenseCodec.UNITS_PER_DAY ? "Fin de journée (minuit)" : "Jusqu'à " + fmtUnits(units));
+            int[] hu = {LicenseCodec.UNITS_PER_DAY, 138, 120, 108};
+            for (int i = 0; i < 4; i++) styleChip(hourChips[i], hu[i] == units, R.color.amber);
+        }
+        highlightChips();
+    }
+
+    private void pickHour() {
+        int min = endUnits >= LicenseCodec.UNITS_PER_DAY ? 23 * 60 : endUnits * 10;
+        new TimePickerDialog(this, (view, h, m) -> {
+            int u = (h * 60 + m) / 10;                 // arrondi a la tranche de 10 min inferieure
+            if (u < 1) u = 1;
+            setUnits(u);
+        }, min / 60, min % 60, true).show();
+    }
+
     private void setUntil(long epochDay) {
         untilEpochDay = epochDay;
         tvUntil.setText("Jusqu'au " + fmtDay(epochDay) + " (inclus)");
@@ -622,7 +695,8 @@ public class AdminActivity extends Activity {
         for (int i = 0; i < PRESETS.length; i++) styleChip(chips[i], cur == PRESETS[i], R.color.cyan);
         if (tvEndPreview != null) {
             tvEndPreview.setText(cur >= 1 && cur <= LicenseCodec.MAX_DAYS
-                    ? "→ valable jusqu'au " + fmtDay(todayEpochDay() + cur) + " (inclus)" : "");
+                    ? "→ valable jusqu'au " + fmtEnd(todayEpochDay() + cur, endUnits)
+                    + (endUnits >= LicenseCodec.UNITS_PER_DAY ? " (inclus)" : "") : "");
         }
     }
 
@@ -654,19 +728,21 @@ public class AdminActivity extends Activity {
             }
         }));
         resultCard.addView(primaryButton("Envoyer (WhatsApp, SMS…)", R.color.green, R.color.cyan, new View.OnClickListener() {
-            @Override public void onClick(View v) { share(shareText(lastToken, lastDays, lastUntil, lastBound)); }
+            @Override public void onClick(View v) { share(shareText(lastToken, lastDays, lastUntil, lastUnits, lastBound)); }
         }));
         resultCard.setVisibility(View.GONE);
         return resultCard;
     }
 
-    private String shareText(String token, int days, long until, boolean bound) {
-        return "Votre jeton AfreeBot (valable jusqu'au " + fmtDay(until) + " inclus) :\n\n" + token + "\n\n"
-                + "1. Mettez AfreeBot à jour (version " + MIN_BOT + " ou plus récente)\n"
+    private String shareText(String token, int days, long until, int units, boolean bound) {
+        boolean hour = units < LicenseCodec.UNITS_PER_DAY;
+        String end = hour ? fmtEnd(until, units) : fmtDay(until) + " inclus";
+        return "Votre jeton AfreeBot (valable jusqu'au " + end + ") :\n\n" + token + "\n\n"
+                + "1. Mettez AfreeBot à jour (version " + (hour ? MIN_BOT_HOUR : MIN_BOT) + " ou plus récente)\n"
                 + "2. Ouvrez AfreeBot, dans « Licence » collez le jeton\n"
-                + "3. Touchez « Activer le jeton »\n\n"
-                + "Ce jeton est personnel : il ne fonctionne que sur votre téléphone (code appareil "
-                + "ci-dessous) et plus du tout après le " + fmtDay(until) + ", même si vous réinstallez l'application.";
+                + "3. Touchez « Activer le jeton » (Internet nécessaire)\n\n"
+                + "Ce jeton est personnel : il ne fonctionne que sur votre téléphone (code appareil) "
+                + "et plus du tout après le " + fmtEnd(until, units) + ", même si vous réinstallez l'application.";
     }
 
     private void onGenerate() {
@@ -693,6 +769,16 @@ public class AdminActivity extends Activity {
             toast("Date hors limites");
             return;
         }
+        // 1b) heure limite : si c'est aujourd'hui, elle doit etre dans le futur
+        final int units = endUnits;
+        if (until == todayEpochDay() && units < LicenseCodec.UNITS_PER_DAY) {
+            Calendar now = Calendar.getInstance();
+            int nowMin = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
+            if (units * 10 <= nowMin) {
+                toast("L'heure limite (" + fmtUnits(units) + ") est déjà passée");
+                return;
+            }
+        }
         // 2) code appareil obligatoire
         String dev = etDevice.getText().toString().trim();
         if (dev.isEmpty()) {
@@ -708,11 +794,14 @@ public class AdminActivity extends Activity {
         try {
             byte[] id = new byte[8];
             new SecureRandom().nextBytes(id);
-            String token = LicenseCodec.createUntil(keys.privateKey(), id, until, tag);
+            // fin de journee : format 4 (lu par toutes les versions >= 1.9.19) ; avec heure : format 5 (>= 1.9.22)
+            String token = units >= LicenseCodec.UNITS_PER_DAY
+                    ? LicenseCodec.createUntil(keys.privateKey(), id, until, tag)
+                    : LicenseCodec.createUntilAt(keys.privateKey(), id, until, units, tag);
             // controle immediat : le jeton doit etre accepte par notre cle publique, au format actuel, lie a l'appareil
             LicenseCodec.Result chk = LicenseCodec.verify(keys.publicKey(), token);
             boolean good = chk.code == LicenseCodec.OK && !chk.token.legacy && chk.token.absolute
-                    && chk.token.untilEpochDay == until && chk.token.isDeviceBound();
+                    && chk.token.untilEpochDay == until && chk.token.untilUnits == units && chk.token.isDeviceBound();
             if (!good) {
                 toast("Erreur interne : jeton non valide, réessayez");
                 return;
@@ -720,10 +809,25 @@ public class AdminActivity extends Activity {
             lastToken = token;
             lastDays = days;
             lastUntil = until;
+            lastUnits = units;
             lastBound = true;
-            addHistory(token, days, until, etNote.getText().toString().trim(), devCode);
-            tvSummary.setText("Valable jusqu'au " + fmtDay(until) + " inclus · réservé à l'appareil " + devCode
-                    + " · se réinstaller ne change rien");
+            String note = etNote.getText().toString().trim();
+            addHistory(token, days, until, units, note, devCode);
+            tvSummary.setText("Valable jusqu'au " + fmtEnd(until, units) + (units >= LicenseCodec.UNITS_PER_DAY ? " inclus" : "")
+                    + " · réservé à l'appareil " + devCode + " · se réinstaller ne change rien"
+                    + (units < LicenseCodec.UNITS_PER_DAY ? "\nAfreeBot " + MIN_BOT_HOUR + " ou plus requis (heure limite)." : ""));
+            try {
+                JSONObject rec = new JSONObject();
+                rec.put("id", chk.token.idHex());
+                rec.put("device", devCode);
+                rec.put("until", until);
+                rec.put("units", units);
+                rec.put("days", days);
+                rec.put("note", note);
+                rec.put("created", System.currentTimeMillis());
+                cloud.enqueue(rec);
+            } catch (Exception ignored) { }
+            syncCloud();
             tvToken.setText(token);
             resultCard.setVisibility(View.VISIBLE);
             copy("Jeton AfreeBot", token);
@@ -732,6 +836,247 @@ public class AdminActivity extends Activity {
             refreshStats();
         } catch (Exception e) {
             toast("Échec : " + e.getMessage());
+        }
+    }
+
+    // ---- Equipe : compteur cloud ----
+
+    private LinearLayout cloudBody;
+    private LinearLayout cloudCfgBox;
+    private TextView cloudStatus;
+    private EditText etCloudUrl;
+    private EditText etCloudKey;
+    private boolean cloudBusy;
+
+    private View buildCloudCard() {
+        LinearLayout k = card();
+        k.addView(sectionTitle("Équipe · compteur cloud", R.color.pink));
+        cloudStatus = text("", 12, R.color.muted, false);
+        k.addView(cloudStatus);
+        cloudBody = new LinearLayout(this);
+        cloudBody.setOrientation(LinearLayout.VERTICAL);
+        k.addView(cloudBody, lp(MATCH, WRAP, 0, 8, 0, 0));
+        k.addView(outlineButton("Actualiser", R.color.pink, new View.OnClickListener() {
+            @Override public void onClick(View v) { syncCloud(); }
+        }));
+        k.addView(ghostButton("Réglages du cloud", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                cloudCfgBox.setVisibility(cloudCfgBox.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+            }
+        }));
+        cloudCfgBox = new LinearLayout(this);
+        cloudCfgBox.setOrientation(LinearLayout.VERTICAL);
+        cloudCfgBox.addView(label("Adresse du serveur (Worker Cloudflare)"));
+        etCloudUrl = field("https://afreebot-admin-cloud.xxxx.workers.dev", false, false);
+        etCloudUrl.setText(cloud.url());
+        cloudCfgBox.addView(etCloudUrl);
+        cloudCfgBox.addView(label("Clé de cet admin"));
+        etCloudKey = field("clé secrète donnée par le principal", false, false);
+        etCloudKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        etCloudKey.setText(cloud.key());
+        cloudCfgBox.addView(etCloudKey);
+        cloudCfgBox.addView(primaryButton("Enregistrer et tester", R.color.pink, R.color.violet, new View.OnClickListener() {
+            @Override public void onClick(View v) { onCloudSave(); }
+        }));
+        cloudCfgBox.addView(ghostButton("Déconnecter ce téléphone", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                cloud.clear();
+                etCloudUrl.setText("");
+                etCloudKey.setText("");
+                refreshCloud();
+            }
+        }));
+        cloudCfgBox.addView(hint("Chaque jeton créé est enregistré sur le serveur : identifiant, code appareil, date/heure limite, "
+                + "jours et note. Le jeton lui-même n'est jamais envoyé. Sans réseau, l'envoi est mis en attente puis repris."));
+        cloudCfgBox.setVisibility(cloud.configured() ? View.GONE : View.VISIBLE);
+        k.addView(cloudCfgBox);
+        return k;
+    }
+
+    private void onCloudSave() {
+        String u = etCloudUrl.getText().toString().trim();
+        String key = etCloudKey.getText().toString().trim();
+        if (!u.startsWith("https://") || key.isEmpty()) {
+            toast("Adresse https:// et clé obligatoires");
+            return;
+        }
+        cloud.saveConfig(u, key);
+        cloudStatus.setText("Test de connexion…");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final CloudSync.Reply r = cloud.request("GET", "/api/me", null);
+                String name = "";
+                String role = "";
+                if (r.ok()) {
+                    try {
+                        JSONObject o = new JSONObject(r.body);
+                        name = o.optString("name", "");
+                        role = o.optString("role", "");
+                        cloud.saveIdentity(name, role);
+                    } catch (Exception ignored) { }
+                }
+                final String fn = name;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (isFinishing()) return;
+                        if (r.ok() && !fn.isEmpty()) {
+                            toast("Connecté : " + fn);
+                            cloudCfgBox.setVisibility(View.GONE);
+                            syncCloud();
+                        } else if (r.status == 401) {
+                            cloudStatus.setText("● Clé refusée par le serveur");
+                            cloudStatus.setTextColor(c(R.color.red));
+                        } else {
+                            cloudStatus.setText("● Serveur injoignable (vérifiez l'adresse et le réseau)");
+                            cloudStatus.setTextColor(c(R.color.red));
+                        }
+                    }
+                });
+            }
+        }, "afreebot-cloud-test").start();
+    }
+
+    /** Envoie la file en attente puis recharge les chiffres (en arriere-plan). */
+    private void syncCloud() {
+        if (!cloud.configured() || cloudBusy) {
+            refreshCloud();
+            return;
+        }
+        cloudBusy = true;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    cloud.flush();
+                } catch (Throwable ignored) { }
+                loadCloud();
+            }
+        }, "afreebot-cloud-sync").start();
+    }
+
+    private void refreshCloud() {
+        if (!cloud.configured()) {
+            cloudStatus.setText("● Non configuré : touchez « Réglages du cloud »");
+            cloudStatus.setTextColor(c(R.color.amber));
+            cloudBody.removeAllViews();
+            return;
+        }
+        if (cloudBusy) return;
+        cloudBusy = true;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try { cloud.flush(); } catch (Throwable ignored) { }
+                loadCloud();
+            }
+        }, "afreebot-cloud-load").start();
+    }
+
+    /** Thread de fond : lit le resume et la liste, puis affiche. cloudBusy est remis a faux ici. */
+    private void loadCloud() {
+        int tz = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000;
+        final CloudSync.Reply sum = cloud.request("GET", "/api/summary?tz=" + tz, null);
+        final CloudSync.Reply lst = sum.ok() ? cloud.request("GET", "/api/tokens?limit=60", null) : sum;
+        final int pend = cloud.pending();
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                cloudBusy = false;
+                if (isFinishing()) return;
+                renderCloud(sum, lst, pend);
+            }
+        });
+    }
+
+    private String shortDay(String ymd) {          // 2026-12-08 -> 08/12
+        return ymd != null && ymd.length() >= 10 ? ymd.substring(8, 10) + "/" + ymd.substring(5, 7) : "";
+    }
+
+    private void renderCloud(CloudSync.Reply sum, CloudSync.Reply lst, int pend) {
+        cloudBody.removeAllViews();
+        String queued = pend > 0 ? " · " + pend + " en attente d'envoi" : "";
+        if (sum.status == 401) {
+            cloudStatus.setText("● Clé refusée par le serveur" + queued);
+            cloudStatus.setTextColor(c(R.color.red));
+            return;
+        }
+        if (!sum.ok() || !lst.ok()) {
+            cloudStatus.setText("● Hors ligne ou serveur injoignable" + queued);
+            cloudStatus.setTextColor(c(R.color.amber));
+            return;
+        }
+        try {
+            JSONObject s = new JSONObject(sum.body);
+            boolean owner = "owner".equals(s.optString("role"));
+            cloud.saveIdentity(s.optString("name", cloud.name()), owner ? "owner" : "admin");
+            cloudStatus.setText("● Connecté : " + s.optString("name") + (owner ? " (principal : voit tous les admins)" : " (voit ses jetons)") + queued);
+            cloudStatus.setTextColor(c(pend > 0 ? R.color.amber : R.color.green));
+
+            JSONObject t = s.getJSONObject("totals");
+            TextView tot = text("TOTAL  " + t.optInt("total") + " jetons · " + t.optInt("days") + " jours vendus\n"
+                    + "Aujourd'hui  " + t.optInt("today") + " · Ce mois  " + t.optInt("month") + " (" + t.optInt("month_days") + " j)",
+                    14, R.color.text, true);
+            tot.setBackground(cut(c(R.color.field), c(R.color.pink), 1, 8));
+            tot.setPadding(dp(12), dp(10), dp(12), dp(10));
+            cloudBody.addView(tot, lp(MATCH, WRAP, 0, 0, 0, 8));
+
+            JSONArray ad = s.getJSONArray("admins");
+            if (owner || ad.length() > 1) {
+                cloudBody.addView(label("Par admin"));
+                for (int i = 0; i < ad.length(); i++) {
+                    JSONObject a = ad.getJSONObject(i);
+                    TextView row = text(a.optString("admin") + "  ·  " + a.optInt("total") + " jetons · " + a.optInt("days") + " j\n"
+                            + "aujourd'hui " + a.optInt("today") + " · ce mois " + a.optInt("month") + " (" + a.optInt("month_days") + " j)",
+                            13, R.color.text, false);
+                    row.setBackground(cut(c(R.color.field), c(R.color.border), 1, 8));
+                    row.setPadding(dp(12), dp(8), dp(12), dp(8));
+                    cloudBody.addView(row, lp(MATCH, WRAP, 0, 0, 0, 6));
+                }
+            }
+
+            JSONArray bd = s.getJSONArray("byDay");
+            if (bd.length() > 0) {
+                cloudBody.addView(label("Par jour (création)"));
+                java.util.LinkedHashMap<String, StringBuilder> names = new java.util.LinkedHashMap<>();
+                java.util.HashMap<String, int[]> sums = new java.util.HashMap<>();
+                for (int i = 0; i < bd.length(); i++) {
+                    JSONObject r = bd.getJSONObject(i);
+                    String d = r.optString("day");
+                    StringBuilder sb = names.get(d);
+                    if (sb == null) { sb = new StringBuilder(); names.put(d, sb); sums.put(d, new int[2]); }
+                    if (sb.length() > 0) sb.append(", ");
+                    sb.append(r.optString("admin")).append(' ').append(r.optInt("n"));
+                    sums.get(d)[0] += r.optInt("n");
+                    sums.get(d)[1] += r.optInt("days");
+                }
+                int shown = 0;
+                for (java.util.Map.Entry<String, StringBuilder> e : names.entrySet()) {
+                    if (shown++ >= 10) break;
+                    int[] v = sums.get(e.getKey());
+                    TextView row = text(shortDay(e.getKey()) + "  ·  " + v[0] + " jetons · " + v[1] + " j  (" + e.getValue() + ")",
+                            12, R.color.muted, false);
+                    row.setPadding(dp(4), dp(2), dp(4), dp(2));
+                    cloudBody.addView(row);
+                }
+            }
+
+            JSONArray tk = new JSONObject(lst.body).getJSONArray("tokens");
+            cloudBody.addView(label(owner ? "Derniers jetons (tous les admins)" : "Mes derniers jetons"));
+            if (tk.length() == 0) cloudBody.addView(text("Aucun jeton enregistré pour l'instant.", 12, R.color.muted, false));
+            SimpleDateFormat f = new SimpleDateFormat("dd/MM HH:mm", Locale.FRANCE);
+            for (int i = 0; i < tk.length(); i++) {
+                JSONObject r = tk.getJSONObject(i);
+                int dc = r.optInt("device_count", 1);
+                String line = f.format(new Date(r.optLong("created_at"))) + " · " + r.optString("admin") + "\n"
+                        + r.optString("device") + (dc > 1 ? "  (×" + dc + ")" : "") + " · " + r.optInt("days") + " j → "
+                        + fmtEnd(r.optLong("until_day"), r.optInt("units", LicenseCodec.UNITS_PER_DAY))
+                        + (r.optString("note").isEmpty() ? "" : "\n" + r.optString("note"));
+                TextView row = text(line, 12, R.color.text, false);
+                row.setBackground(cut(c(R.color.field), c(R.color.border), 1, 6));
+                row.setPadding(dp(10), dp(6), dp(10), dp(6));
+                row.setTextIsSelectable(true);
+                cloudBody.addView(row, lp(MATCH, WRAP, 0, 0, 0, 5));
+            }
+        } catch (Exception e) {
+            cloudStatus.setText("● Réponse du serveur illisible");
+            cloudStatus.setTextColor(c(R.color.red));
         }
     }
 
@@ -803,7 +1148,7 @@ public class AdminActivity extends Activity {
         return k;
     }
 
-    private void addHistory(String token, int days, long until, String note, String dev) {
+    private void addHistory(String token, int days, long until, int units, String note, String dev) {
         try {
             JSONArray old = new JSONArray(histPrefs.getString("items", "[]"));
             JSONArray out = new JSONArray();
@@ -811,6 +1156,7 @@ public class AdminActivity extends Activity {
             o.put("t", token);
             o.put("d", days);
             o.put("u", until);
+            o.put("h", units);
             o.put("n", note);
             o.put("v", dev);
             o.put("ts", System.currentTimeMillis());
@@ -842,7 +1188,7 @@ public class AdminActivity extends Activity {
                 JSONObject o = a.getJSONObject(i);
                 long until = o.optLong("u", 0L);
                 sb.append('\n').append(f.format(new Date(o.getLong("ts")))).append(" | ")
-                        .append(until > 0 ? "jusqu'au " + fmtDay(until) : o.getInt("d") + " j")
+                        .append(until > 0 ? "jusqu'au " + fmtEnd(until, o.optInt("h", LicenseCodec.UNITS_PER_DAY)) : o.getInt("d") + " j")
                         .append(" | ").append(o.optString("n", "")).append(" | ").append(o.optString("v", ""))
                         .append(" | ").append(o.getString("t"));
             }
@@ -866,6 +1212,7 @@ public class AdminActivity extends Activity {
                 final String token = o.getString("t");
                 final int days = o.getInt("d");
                 final long until = o.optLong("u", 0L);
+                final int units = o.optInt("h", LicenseCodec.UNITS_PER_DAY);
                 final String note = o.optString("n", "");
                 final String dev = o.optString("v", "");
                 if (!q.isEmpty() && !(note + " " + dev + " " + token).toLowerCase(Locale.ROOT).contains(q)) continue;
@@ -880,7 +1227,7 @@ public class AdminActivity extends Activity {
                 LinearLayout tags = new LinearLayout(this);
                 tags.setOrientation(LinearLayout.HORIZONTAL);
                 tags.setGravity(Gravity.CENTER_VERTICAL);
-                tags.addView(tag(until > 0 ? "jusqu'au " + fmtDay(until) : days + " j", until > 0 ? R.color.amber : R.color.cyan));
+                tags.addView(tag(until > 0 ? "jusqu'au " + fmtEnd(until, units) : days + " j", until > 0 ? R.color.amber : R.color.cyan));
                 tags.addView(dev.isEmpty() ? tag("public · refusé", R.color.red) : tag("lié " + dev, R.color.pink),
                         lp(WRAP, WRAP, 6, 0, 0, 0));
                 if (LicenseCodec.generationOf(token) != 2) {
@@ -898,7 +1245,7 @@ public class AdminActivity extends Activity {
                 row.addView(meta);
 
                 row.setOnClickListener(new View.OnClickListener() {
-                    @Override public void onClick(View v) { historyActions(token, days, until, note, dev); }
+                    @Override public void onClick(View v) { historyActions(token, days, until, units, note, dev); }
                 });
                 historyBox.addView(row, lp(MATCH, WRAP, 0, 0, 0, 8));
             }
@@ -908,8 +1255,8 @@ public class AdminActivity extends Activity {
         }
     }
 
-    private void historyActions(final String token, final int days, final long until, final String note, final String dev) {
-        String title = (until > 0 ? "Jusqu'au " + fmtDay(until) : days + " jours") + (note.isEmpty() ? "" : " · " + note);
+    private void historyActions(final String token, final int days, final long until, final int units, final String note, final String dev) {
+        String title = (until > 0 ? "Jusqu'au " + fmtEnd(until, units) : days + " jours") + (note.isEmpty() ? "" : " · " + note);
         new AlertDialog.Builder(this)
                 .setTitle(title)
                 .setItems(new String[]{"Copier le jeton", "Envoyer…", "Supprimer de l'historique"},
@@ -918,7 +1265,7 @@ public class AdminActivity extends Activity {
                                 copy("Jeton AfreeBot", token);
                                 toast("Jeton copié");
                             } else if (which == 1) {
-                                share(shareText(token, days, until, !dev.isEmpty()));
+                                share(shareText(token, days, until, units, !dev.isEmpty()));
                             } else {
                                 removeHistory(token);
                                 refreshHistory();
@@ -955,7 +1302,8 @@ public class AdminActivity extends Activity {
             if (r.code == LicenseCodec.OK) {
                 boolean ok = !r.token.legacy && r.token.absolute && r.token.isDeviceBound();
                 msg = "Jeton AUTHENTIQUE (signé par votre clé).\n\n" + (r.token.absolute
-                        ? "Valable jusqu'au " + fmtDay(r.token.untilEpochDay) + " inclus"
+                        ? "Valable jusqu'au " + fmtEnd(r.token.untilEpochDay, r.token.untilUnits)
+                        + (r.token.untilUnits >= LicenseCodec.UNITS_PER_DAY ? " inclus" : " (heure limite)")
                         : "Durée : " + r.token.days + " jours après activation") + "\n"
                         + "Appareil : " + (r.token.isDeviceBound()
                         ? "lié au code " + LicenseCodec.deviceCode(r.token.device) : "AUCUN (jeton public)") + "\n"

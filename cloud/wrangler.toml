@@ -1,0 +1,9 @@
+name = "afreebot-admin-cloud"
+main = "worker.js"
+compatibility_date = "2024-11-01"
+
+# Remplacez database_id par celui affiche par « wrangler d1 create afreebot-admin » (ou le tableau de bord Cloudflare).
+[[d1_databases]]
+binding = "DB"
+database_name = "afreebot-admin"
+database_id = "REMPLACER-PAR-L-ID-DE-LA-BASE"

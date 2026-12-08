@@ -13,9 +13,11 @@ import java.util.Locale;
  * Contenu binaire d'un jeton (79 octets) :
  *   [0]      version : GENERATION 2 (jetons actuels) : 3 = duree apres activation ; 4 = valable jusqu'a une date (incluse).
  *            GENERATION 1 (anciens jetons) : 1 = duree ; 2 = date limite.
- *            Depuis AfreeBot 1.9.19 SEUL le format 4 (date limite + appareil) est accepte a l'activation :
+ *            5 = date limite + HEURE limite (AfreeBot >= 1.9.22) : valable jusqu'a jour + N x 10 min (voir ci-dessous).
+ *            Depuis AfreeBot 1.9.19 seuls les formats 4 et 5 (date limite + appareil) sont acceptes a l'activation :
  *            les formats 1, 2 et 3 sont refuses (voir LicenseLogic.activate).
- *   [1..8]   identifiant unique du jeton (8 octets aleatoires)
+ *   [1..8]   identifiant unique du jeton (8 octets aleatoires) ; format 5 : [1..7] = identifiant (7 octets),
+ *            [8] = heure limite en tranches de 10 min depuis minuit (1..144 ; 144 = fin de journee, comme le format 4)
  *   [9..10]  version 1 : duree en jours (1..3650) ; version 2 : jour limite = 1er janv. 2020 + N jours
  *   [11..14] etiquette d'appareil (0 = utilisable sur n'importe quel appareil)
  *   [15..78] signature ECDSA P-256 / SHA-256 (r||s, 2 x 32 octets) des 15 premiers octets
@@ -28,6 +30,10 @@ final class LicenseCodec {
 
     static final int VERSION = 3;              // generation 2 : duree apres activation
     static final int VERSION_UNTIL = 4;        // generation 2 : date limite absolue
+    static final int VERSION_UNTIL_AT = 5;     // generation 2 : date limite + heure limite (tranches de 10 min)
+    /** Une journee = 144 tranches de 10 minutes ; 144 = fin de journee (minuit). */
+    static final int UNITS_PER_DAY = 144;
+    static final long UNIT_MS = 600000L;
     static final int LEGACY_VERSION = 1;       // generation 1 : duree (anciens jetons : refuses par AfreeBot >= 1.9.18)
     static final int LEGACY_VERSION_UNTIL = 2; // generation 1 : date limite
     /** Jour 0 des dates limites : 1er janvier 2020 (en jours depuis le 1er janvier 1970). */
@@ -55,6 +61,7 @@ final class LicenseCodec {
         final boolean absolute;       // vrai : valable jusqu'a une date, quelle que soit l'activation
         final long untilEpochDay;     // dernier jour valable (inclus), en jours depuis 1970-01-01
         final boolean legacy;         // vrai : jeton de generation 1 (ancien), refuse par AfreeBot >= 1.9.18
+        final int untilUnits;         // heure limite du dernier jour en tranches de 10 min (144 = fin de journee)
 
         Token(byte[] id, int days, byte[] device) {
             this(id, days, device, false);
@@ -67,23 +74,30 @@ final class LicenseCodec {
             this.absolute = false;
             this.untilEpochDay = 0L;
             this.legacy = legacy;
+            this.untilUnits = UNITS_PER_DAY;
         }
 
-        private Token(byte[] id, long untilEpochDay, byte[] device, boolean legacy) {
+        private Token(byte[] id, long untilEpochDay, int units, byte[] device, boolean legacy) {
             this.id = id;
             this.days = 0;
             this.device = device;
             this.absolute = true;
             this.untilEpochDay = untilEpochDay;
             this.legacy = legacy;
+            this.untilUnits = units;
         }
 
         static Token until(byte[] id, long untilEpochDay, byte[] device) {
-            return new Token(id, untilEpochDay, device, false);
+            return new Token(id, untilEpochDay, UNITS_PER_DAY, device, false);
         }
 
         static Token until(byte[] id, long untilEpochDay, byte[] device, boolean legacy) {
-            return new Token(id, untilEpochDay, device, legacy);
+            return new Token(id, untilEpochDay, UNITS_PER_DAY, device, legacy);
+        }
+
+        /** Date limite + heure limite (units : 1..144 tranches de 10 min depuis minuit, 144 = fin de journee). */
+        static Token untilAt(byte[] id, long untilEpochDay, int units, byte[] device) {
+            return new Token(id, untilEpochDay, units, device, false);
         }
 
         String idHex() { return hex(id); }
@@ -139,6 +153,28 @@ final class LicenseCodec {
     static String createUntil(PrivateKey priv, byte[] id, long untilEpochDay, byte[] device)
             throws GeneralSecurityException {
         return createUntilVersion(priv, VERSION_UNTIL, id, untilEpochDay, device);
+    }
+
+    /**
+     * Jeton valable jusqu'a un jour ET une heure donnes (format 5). units : tranches de 10 min depuis minuit
+     * (1..144). Les 7 premiers octets de id seuls sont utilises. Pour 144 (fin de journee), preferer
+     * {@link #createUntil} : le format 4 est lu aussi par les versions d'AfreeBot anterieures a 1.9.22.
+     */
+    static String createUntilAt(PrivateKey priv, byte[] id, long untilEpochDay, int units, byte[] device)
+            throws GeneralSecurityException {
+        if (id == null || id.length != 8) throw new IllegalArgumentException("id : 8 octets");
+        if (device == null || device.length != 4) throw new IllegalArgumentException("device : 4 octets");
+        if (units < 1 || units > UNITS_PER_DAY) throw new IllegalArgumentException("heure hors limites");
+        long off = untilEpochDay - DATE_BASE_EPOCH_DAY;
+        if (off < 0 || off > MAX_DATE_OFFSET) throw new IllegalArgumentException("date hors limites");
+        byte[] head = new byte[HEADER_LEN];
+        head[0] = (byte) VERSION_UNTIL_AT;
+        System.arraycopy(id, 0, head, 1, 7);
+        head[8] = (byte) units;
+        head[9] = (byte) (off >> 8);
+        head[10] = (byte) off;
+        System.arraycopy(device, 0, head, 11, 4);
+        return signAndEncode(priv, head);
     }
 
     /** Jeton a date limite de generation 1 (ancien format) : tests uniquement. */
@@ -197,7 +233,13 @@ final class LicenseCodec {
         int field = ((head[9] & 0xFF) << 8) | (head[10] & 0xFF);
         byte[] id = Arrays.copyOfRange(head, 1, 9);
         byte[] dev = Arrays.copyOfRange(head, 11, 15);
-        boolean legacy = head[0] != VERSION_UNTIL;          // seul le format 4 est encore accepte
+        if (head[0] == VERSION_UNTIL_AT) {
+            int units = head[8] & 0xFF;
+            if (units < 1 || units > UNITS_PER_DAY) return new Result(BAD_FORMAT, null);
+            id[7] = 0;                                      // l'octet 8 est l'heure limite, pas l'identifiant
+            return new Result(OK, Token.untilAt(id, DATE_BASE_EPOCH_DAY + field, units, dev));
+        }
+        boolean legacy = head[0] != VERSION_UNTIL;          // seuls les formats 4 et 5 sont acceptes
         if (head[0] == VERSION_UNTIL || head[0] == LEGACY_VERSION_UNTIL) {
             return new Result(OK, Token.until(id, DATE_BASE_EPOCH_DAY + field, dev, legacy));
         }
@@ -206,18 +248,18 @@ final class LicenseCodec {
     }
 
     private static boolean knownVersion(int v) {
-        return v == VERSION || v == VERSION_UNTIL || v == LEGACY_VERSION || v == LEGACY_VERSION_UNTIL;
+        return v == VERSION || v == VERSION_UNTIL || v == VERSION_UNTIL_AT || v == LEGACY_VERSION || v == LEGACY_VERSION_UNTIL;
     }
 
     /**
      * Generation d'un jeton lu SANS verifier la signature (affichage de l'historique) :
-     * 2 = jeton actuel (format 4), 1 = ancien format (refuse par AfreeBot >= 1.9.19), 0 = illisible.
+     * 2 = jeton actuel (format 4 ou 5), 1 = ancien format (refuse par AfreeBot >= 1.9.19), 0 = illisible.
      */
     static int generationOf(String text) {
         byte[] all = unbase32(text);
         if (all == null || all.length != TOKEN_LEN) return 0;
         int v = all[0];
-        if (v == VERSION_UNTIL) return 2;
+        if (v == VERSION_UNTIL || v == VERSION_UNTIL_AT) return 2;
         if (v == VERSION || v == LEGACY_VERSION || v == LEGACY_VERSION_UNTIL) return 1;
         return 0;
     }

@@ -95,8 +95,8 @@ public class LicenseCodecTest {
         raw[0] = 0;
         check("version 0 inconnue", LicenseCodec.verify(kp.getPublic(), LicenseCodec.base32(raw)).code == LicenseCodec.BAD_FORMAT);
         raw = LicenseCodec.unbase32(tok);
-        raw[0] = 5;
-        check("version 5 inconnue", LicenseCodec.verify(kp.getPublic(), LicenseCodec.base32(raw)).code == LicenseCodec.BAD_FORMAT);
+        raw[0] = 6;
+        check("version 6 inconnue", LicenseCodec.verify(kp.getPublic(), LicenseCodec.base32(raw)).code == LicenseCodec.BAD_FORMAT);
 
         // --- generation 2 (jetons actuels) et generation 1 (anciens, refuses a l'activation) ---
         raw = LicenseCodec.unbase32(tok);
@@ -161,6 +161,27 @@ public class LicenseCodecTest {
         check("jour 0 = 1er janvier 2020", java.time.LocalDate.ofEpochDay(LicenseCodec.DATE_BASE_EPOCH_DAY).toString().equals("2020-01-01"));
         LicenseCodec.Result rb = LicenseCodec.verify(kp.getPublic(), LicenseCodec.createUntil(kp.getPrivate(), id, until, dev));
         check("date limite liee a un appareil", rb.code == LicenseCodec.OK && rb.token.isDeviceBound() && Arrays.equals(rb.token.device, dev));
+
+        // --- format 5 : date + HEURE limite ---
+        long d5 = java.time.LocalDate.of(2026, 12, 30).toEpochDay();
+        LicenseCodec.Result r5 = LicenseCodec.verify(kp.getPublic(), LicenseCodec.createUntilAt(kp.getPrivate(), id, d5, 138, dev));  // 23h00
+        check("format 5 : valide", r5.code == LicenseCodec.OK && r5.token != null);
+        check("format 5 : pas ancien", r5.token != null && !r5.token.legacy && r5.token.absolute);
+        check("format 5 : jour + heure conserves", r5.token != null && r5.token.untilEpochDay == d5 && r5.token.untilUnits == 138);
+        check("format 5 : appareil conserve", r5.token != null && Arrays.equals(r5.token.device, dev));
+        check("format 5 : identifiant sur 7 octets", r5.token != null && Arrays.equals(Arrays.copyOf(r5.token.id, 7), Arrays.copyOf(id, 7)) && r5.token.id[7] == 0);
+        check("format 5 : generation 2", LicenseCodec.generationOf(LicenseCodec.createUntilAt(kp.getPrivate(), id, d5, 138, dev)) == 2);
+        check("format 5 : autre cle refusee", LicenseCodec.verify(other.getPublic(), LicenseCodec.createUntilAt(kp.getPrivate(), id, d5, 138, dev)).code == LicenseCodec.BAD_SIGNATURE);
+        check("format 4 : fin de journee par defaut (144)", LicenseCodec.verify(kp.getPublic(), LicenseCodec.createUntil(kp.getPrivate(), id, d5, dev)).token.untilUnits == 144);
+        boolean badUnits = true;
+        for (int u : new int[]{0, 145, 255, -1}) {
+            try { LicenseCodec.createUntilAt(kp.getPrivate(), id, d5, u, dev); badUnits = false; } catch (IllegalArgumentException e) { }
+        }
+        check("format 5 : heure hors limites refusee a la creation", badUnits);
+        // falsification : changer l'heure dans le jeton invalide la signature
+        byte[] raw5 = LicenseCodec.unbase32(LicenseCodec.createUntilAt(kp.getPrivate(), id, d5, 138, dev));
+        raw5[8] = (byte) 144;
+        check("format 5 : heure modifiee = signature invalide", LicenseCodec.verify(kp.getPublic(), LicenseCodec.group(LicenseCodec.base32(raw5))).code == LicenseCodec.BAD_SIGNATURE);
 
         // --- Base32 : vecteurs RFC 4648 ---
         check("b32 'f'", LicenseCodec.base32("f".getBytes()).equals("MY"));
