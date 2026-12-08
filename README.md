@@ -3,6 +3,13 @@
 Application Android **réservée à l'administrateur** : elle fabrique les **jetons de licence** d'AfreeBot.
 Elle ne fait rien d'autre. (Dépôt `Afreebot-admi`, à garder **privé**.)
 
+## Version 2.1 : jeton unique, lié à l'appareil, à date limite
+
+- **Code appareil obligatoire** : le client le copie dans AfreeBot > Licence (« Code appareil »). Le jeton ne s'active que sur ce téléphone ; un autre téléphone le refuse. Plus de jeton public.
+- **Toujours une date de fin absolue** : « Nombre de jours » calcule la date de fin à partir d'AUJOURD'HUI (jour de création) et l'écrit dans le jeton ; « Date limite » la choisit directement. Réinstaller AfreeBot ou effacer ses données ne redonne aucun jour ; après la date le jeton est refusé même sur un téléphone neuf.
+- Renouvellement : créer un nouveau jeton (même code appareil, date plus lointaine). Exige **AfreeBot 1.9.19 ou plus**.
+- « Vérifier un jeton » indique si le jeton est ACCEPTÉ ou REFUSÉ par le bot (ancien format, sans appareil).
+
 ## Version 2.0 : jetons de génération 2 et nouvelle interface
 
 - **Génération 2** : l'Admin crée désormais des jetons de format `3` (durée) et `4` (date limite). **AfreeBot 1.9.18 et plus** n'accepte

@@ -101,8 +101,10 @@ public class LicenseCodecTest {
         // --- generation 2 (jetons actuels) et generation 1 (anciens, refuses a l'activation) ---
         raw = LicenseCodec.unbase32(tok);
         check("generation 2 : octet de version 3 (duree)", raw[0] == 3);
-        check("generation 2 : jeton non ancien", LicenseCodec.verify(kp.getPublic(), tok).token != null
-                && !LicenseCodec.verify(kp.getPublic(), tok).token.legacy);
+        check("duree apres activation (format 3) : marque ancien depuis 1.9.19", LicenseCodec.verify(kp.getPublic(), tok).token != null
+                && LicenseCodec.verify(kp.getPublic(), tok).token.legacy);
+        check("date limite (format 4) : jeton actuel", !LicenseCodec.verify(kp.getPublic(),
+                LicenseCodec.createUntil(kp.getPrivate(), id, java.time.LocalDate.of(2026, 12, 30).toEpochDay(), any)).token.legacy);
         String oldTok = LicenseCodec.createLegacy(kp.getPrivate(), id, 30, any);
         LicenseCodec.Result ro = LicenseCodec.verify(kp.getPublic(), oldTok);
         check("ancien jeton : authentique et lisible", ro.code == LicenseCodec.OK && ro.token != null);
@@ -111,7 +113,7 @@ public class LicenseCodecTest {
         String oldUntil = LicenseCodec.createLegacyUntil(kp.getPrivate(), id, java.time.LocalDate.of(2026, 12, 30).toEpochDay(), any);
         LicenseCodec.Result rou = LicenseCodec.verify(kp.getPublic(), oldUntil);
         check("ancien jeton a date : marque ancien", rou.code == LicenseCodec.OK && rou.token.legacy && rou.token.absolute);
-        check("generationOf : jeton actuel = 2", LicenseCodec.generationOf(tok) == 2);
+        check("generationOf : duree (format 3) = ancien", LicenseCodec.generationOf(tok) == 1);
         check("generationOf : jeton actuel a date = 2",
                 LicenseCodec.generationOf(LicenseCodec.createUntil(kp.getPrivate(), id, java.time.LocalDate.of(2026, 12, 30).toEpochDay(), any)) == 2);
         check("generationOf : ancien = 1", LicenseCodec.generationOf(oldTok) == 1 && LicenseCodec.generationOf(oldUntil) == 1);

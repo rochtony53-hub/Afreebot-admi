@@ -43,8 +43,9 @@ import java.util.TimeZone;
 /**
  * AfreeBot Admin : fabrique les jetons de licence d'AfreeBot (rien d'autre).
  *
- * Jetons de GENERATION 2 : AfreeBot 1.9.18 et plus n'accepte plus les anciens jetons deja distribues
- * (generation 1) ; seuls les jetons crees par cette version de l'Admin s'activent.
+ * Depuis la version 2.1 : un jeton est TOUJOURS une date limite absolue ET lie au code appareil du client
+ * (code obligatoire). Il ne s'active que sur ce telephone ; reinstaller l'application ne redonne aucun jour ;
+ * apres la date, il est refuse. AfreeBot 1.9.19 et plus n'accepte que ces jetons.
  */
 public class AdminActivity extends Activity {
 
@@ -54,7 +55,7 @@ public class AdminActivity extends Activity {
     private static final int[] PRESETS = {4, 7, 30, 90};
     private static final long DAY_MS = 86400000L;
     /** Premiere version d'AfreeBot qui n'accepte QUE les jetons de generation 2. */
-    private static final String MIN_BOT = "1.9.18";
+    private static final String MIN_BOT = "1.9.19";
 
     private static final Typeface GX = Typeface.create("sans-serif-condensed", Typeface.NORMAL);
     private static final Typeface GX_BOLD = Typeface.create("sans-serif-condensed", Typeface.BOLD);
@@ -77,6 +78,7 @@ public class AdminActivity extends Activity {
     private LinearLayout durationBox;
     private LinearLayout dateBox;
     private TextView tvUntil;
+    private TextView tvEndPreview;
     private boolean untilMode;
     private long untilEpochDay;
 
@@ -496,10 +498,10 @@ public class AdminActivity extends Activity {
         LinearLayout k = card();
         k.addView(sectionTitle("Nouveau jeton", R.color.cyan));
 
-        k.addView(label("Type de jeton"));
+        k.addView(label("Durée de la licence"));
         LinearLayout modeRow = new LinearLayout(this);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[] modeNames = {"Durée après activation", "Date limite"};
+        String[] modeNames = {"Nombre de jours", "Date limite"};
         for (int i = 0; i < 2; i++) {
             final boolean until = i == 1;
             TextView chip = chip(modeNames[i], 13);
@@ -516,7 +518,7 @@ public class AdminActivity extends Activity {
         // ---- mode 1 : duree a partir de l'activation ----
         durationBox = new LinearLayout(this);
         durationBox.setOrientation(LinearLayout.VERTICAL);
-        durationBox.addView(label("Durée après activation (jours)"));
+        durationBox.addView(label("Nombre de jours à partir d'aujourd'hui"));
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         for (int i = 0; i < PRESETS.length; i++) {
@@ -538,8 +540,10 @@ public class AdminActivity extends Activity {
             @Override public void onTextChanged(CharSequence s, int a, int b, int c2) { }
             @Override public void afterTextChanged(Editable e) { highlightChips(); }
         });
-        durationBox.addView(hint("Les jours comptent à partir de l'activation. Un jeton jamais utilisé n'expire pas. "
-                + "Usage unique par téléphone."));
+        tvEndPreview = hint("");
+        durationBox.addView(tvEndPreview);
+        durationBox.addView(hint("Les jours se comptent à partir d'AUJOURD'HUI (jour de création du jeton) : créez le jeton "
+                + "au moment où le client est prêt. La date de fin est écrite dans le jeton."));
         k.addView(durationBox);
 
         // ---- mode 2 : valable jusqu'a une date (meme pour les clients deja actifs ou neufs) ----
@@ -570,23 +574,23 @@ public class AdminActivity extends Activity {
             quick.addView(chip, p);
         }
         dateBox.addView(quick, lp(MATCH, WRAP, 0, 8, 0, 0));
-        dateBox.addView(hint("Le jeton cesse de marcher après cette date, pour TOUS les téléphones (nouveaux ou déjà "
-                + "activés). Idéal à partager à plusieurs : la date compte, pas le jour d'activation."));
+        dateBox.addView(hint("Le jeton cesse de marcher après cette date, même si le client réinstalle l'application."));
         k.addView(dateBox);
 
         k.addView(label("Note sur le client (facultatif)"));
         etNote = field("ex. Rakoto — Mahajanga", false, false);
         k.addView(etNote);
 
-        k.addView(label("Code appareil du client (facultatif)"));
-        etDevice = field("ex. A1B2-C3D4 : le jeton ne marchera que sur ce téléphone", false, false);
+        k.addView(label("Code appareil du client (OBLIGATOIRE)"));
+        etDevice = field("ex. A1B2-C3D4 (affiché dans AfreeBot > Licence)", false, false);
         k.addView(etDevice);
+        k.addView(hint("Le jeton ne s'active que sur ce téléphone. Aucun jeton public : un autre téléphone le refuse."));
 
         k.addView(primaryButton("Générer le jeton", R.color.cyan, R.color.green, new View.OnClickListener() {
             @Override public void onClick(View v) { onGenerate(); }
         }));
-        k.addView(hint("Génération 2 : fonctionne avec AfreeBot " + MIN_BOT + " ou plus récent. Les anciens jetons "
-                + "ne sont plus acceptés par cette version."));
+        k.addView(hint("Fonctionne avec AfreeBot " + MIN_BOT + " ou plus récent. Les anciens jetons (durée après activation, "
+                + "sans appareil) ne sont plus acceptés."));
         return k;
     }
 
@@ -616,6 +620,10 @@ public class AdminActivity extends Activity {
     private void highlightChips() {
         int cur = parseDays();
         for (int i = 0; i < PRESETS.length; i++) styleChip(chips[i], cur == PRESETS[i], R.color.cyan);
+        if (tvEndPreview != null) {
+            tvEndPreview.setText(cur >= 1 && cur <= LicenseCodec.MAX_DAYS
+                    ? "→ valable jusqu'au " + fmtDay(todayEpochDay() + cur) + " (inclus)" : "");
+        }
     }
 
     private int parseDays() {
@@ -653,61 +661,58 @@ public class AdminActivity extends Activity {
     }
 
     private String shareText(String token, int days, long until, boolean bound) {
-        String what = until > 0 ? "valable jusqu'au " + fmtDay(until) + " inclus" : days + " jours";
-        return "Votre jeton AfreeBot (" + what + ") :\n\n" + token + "\n\n"
+        return "Votre jeton AfreeBot (valable jusqu'au " + fmtDay(until) + " inclus) :\n\n" + token + "\n\n"
                 + "1. Mettez AfreeBot à jour (version " + MIN_BOT + " ou plus récente)\n"
                 + "2. Ouvrez AfreeBot, dans « Licence » collez le jeton\n"
                 + "3. Touchez « Activer le jeton »\n\n"
-                + (until > 0
-                ? "Ce jeton ne fonctionne plus après le " + fmtDay(until) + "."
-                : "Les " + days + " jours commencent à l'activation. Ce jeton ne peut servir qu'une seule fois")
-                + (bound ? (until > 0 ? " Il est réservé à votre téléphone." : ", uniquement sur votre téléphone.")
-                : (until > 0 ? "" : "."));
+                + "Ce jeton est personnel : il ne fonctionne que sur votre téléphone (code appareil "
+                + "ci-dessous) et plus du tout après le " + fmtDay(until) + ", même si vous réinstallez l'application.";
     }
 
     private void onGenerate() {
+        // 1) date de fin (toujours une date absolue)
+        long until;
         int days = 0;
         if (!untilMode) {
             days = parseDays();
             if (days < 1 || days > LicenseCodec.MAX_DAYS) {
-                toast("Durée : entre 1 et " + LicenseCodec.MAX_DAYS + " jours");
+                toast("Nombre de jours : entre 1 et " + LicenseCodec.MAX_DAYS);
                 return;
             }
+            until = todayEpochDay() + days;
         } else {
-            long off = untilEpochDay - LicenseCodec.DATE_BASE_EPOCH_DAY;
-            if (untilEpochDay < todayEpochDay()) {
+            until = untilEpochDay;
+            if (until < todayEpochDay()) {
                 toast("La date limite doit être aujourd'hui ou plus tard");
                 return;
             }
-            if (off < 0 || off > LicenseCodec.MAX_DATE_OFFSET) {
-                toast("Date hors limites");
-                return;
-            }
+            days = (int) Math.max(0L, Math.min(Integer.MAX_VALUE, until - todayEpochDay()));
         }
-        byte[] tag = new byte[4];
-        String devCode = "";
+        long off = until - LicenseCodec.DATE_BASE_EPOCH_DAY;
+        if (off < 0 || off > LicenseCodec.MAX_DATE_OFFSET) {
+            toast("Date hors limites");
+            return;
+        }
+        // 2) code appareil obligatoire
         String dev = etDevice.getText().toString().trim();
-        if (!dev.isEmpty()) {
-            byte[] parsed = LicenseCodec.parseDeviceCode(dev);
-            if (parsed == null) {
-                toast("Code appareil invalide (ex. A1B2-C3D4)");
-                return;
-            }
-            tag = parsed;
-            devCode = LicenseCodec.deviceCode(parsed);
+        if (dev.isEmpty()) {
+            toast("Code appareil obligatoire (AfreeBot > Licence > Code appareil)");
+            return;
         }
+        byte[] tag = LicenseCodec.parseDeviceCode(dev);
+        if (tag == null) {
+            toast("Code appareil invalide (ex. A1B2-C3D4)");
+            return;
+        }
+        String devCode = LicenseCodec.deviceCode(tag);
         try {
             byte[] id = new byte[8];
             new SecureRandom().nextBytes(id);
-            long until = untilMode ? untilEpochDay : 0L;
-            String token = untilMode
-                    ? LicenseCodec.createUntil(keys.privateKey(), id, until, tag)
-                    : LicenseCodec.create(keys.privateKey(), id, days, tag);
-            // controle immediat : le jeton doit etre accepte par notre propre cle publique, en generation 2
+            String token = LicenseCodec.createUntil(keys.privateKey(), id, until, tag);
+            // controle immediat : le jeton doit etre accepte par notre cle publique, au format actuel, lie a l'appareil
             LicenseCodec.Result chk = LicenseCodec.verify(keys.publicKey(), token);
-            boolean good = chk.code == LicenseCodec.OK && !chk.token.legacy
-                    && (untilMode ? chk.token.absolute && chk.token.untilEpochDay == until
-                    : !chk.token.absolute && chk.token.days == days);
+            boolean good = chk.code == LicenseCodec.OK && !chk.token.legacy && chk.token.absolute
+                    && chk.token.untilEpochDay == until && chk.token.isDeviceBound();
             if (!good) {
                 toast("Erreur interne : jeton non valide, réessayez");
                 return;
@@ -715,12 +720,10 @@ public class AdminActivity extends Activity {
             lastToken = token;
             lastDays = days;
             lastUntil = until;
-            lastBound = !devCode.isEmpty();
+            lastBound = true;
             addHistory(token, days, until, etNote.getText().toString().trim(), devCode);
-            tvSummary.setText((until > 0 ? "Valable jusqu'au " + fmtDay(until) + " inclus"
-                    : days + " jours après activation")
-                    + " · " + (lastBound ? "lié à l'appareil " + devCode : "utilisable sur n'importe quel appareil")
-                    + (until > 0 ? " · partageable" : " · usage unique") + " · génération 2");
+            tvSummary.setText("Valable jusqu'au " + fmtDay(until) + " inclus · réservé à l'appareil " + devCode
+                    + " · se réinstaller ne change rien");
             tvToken.setText(token);
             resultCard.setVisibility(View.VISIBLE);
             copy("Jeton AfreeBot", token);
@@ -878,9 +881,10 @@ public class AdminActivity extends Activity {
                 tags.setOrientation(LinearLayout.HORIZONTAL);
                 tags.setGravity(Gravity.CENTER_VERTICAL);
                 tags.addView(tag(until > 0 ? "jusqu'au " + fmtDay(until) : days + " j", until > 0 ? R.color.amber : R.color.cyan));
-                if (!dev.isEmpty()) tags.addView(tag("lié " + dev, R.color.pink), lp(WRAP, WRAP, 6, 0, 0, 0));
-                if (LicenseCodec.generationOf(token) == 1) {
-                    tags.addView(tag("ancien · refusé", R.color.red), lp(WRAP, WRAP, 6, 0, 0, 0));
+                tags.addView(dev.isEmpty() ? tag("public · refusé", R.color.red) : tag("lié " + dev, R.color.pink),
+                        lp(WRAP, WRAP, 6, 0, 0, 0));
+                if (LicenseCodec.generationOf(token) != 2) {
+                    tags.addView(tag("ancien format · refusé", R.color.red), lp(WRAP, WRAP, 6, 0, 0, 0));
                 }
                 row.addView(tags);
                 if (!note.isEmpty()) {
@@ -949,14 +953,15 @@ public class AdminActivity extends Activity {
         try {
             LicenseCodec.Result r = LicenseCodec.verify(keys.publicKey(), t);
             if (r.code == LicenseCodec.OK) {
+                boolean ok = !r.token.legacy && r.token.absolute && r.token.isDeviceBound();
                 msg = "Jeton AUTHENTIQUE (signé par votre clé).\n\n" + (r.token.absolute
-                        ? "Valable jusqu'au " + fmtDay(r.token.untilEpochDay) + " inclus (quelle que soit la date d'activation)"
+                        ? "Valable jusqu'au " + fmtDay(r.token.untilEpochDay) + " inclus"
                         : "Durée : " + r.token.days + " jours après activation") + "\n"
                         + "Appareil : " + (r.token.isDeviceBound()
-                        ? "lié au code " + LicenseCodec.deviceCode(r.token.device) : "tout appareil") + "\n"
-                        + "Génération : " + (r.token.legacy
-                        ? "1 (ANCIEN) : refusé par AfreeBot " + MIN_BOT + " et plus. Créez un nouveau jeton."
-                        : "2 (actuel) : accepté par AfreeBot " + MIN_BOT + " et plus.") + "\n"
+                        ? "lié au code " + LicenseCodec.deviceCode(r.token.device) : "AUCUN (jeton public)") + "\n"
+                        + "Statut : " + (ok
+                        ? "ACCEPTÉ par AfreeBot " + MIN_BOT + " et plus."
+                        : "REFUSÉ par AfreeBot " + MIN_BOT + " et plus (ancien format ou sans appareil). Créez un nouveau jeton.") + "\n"
                         + "Identifiant : " + r.token.idHex() + "\n\n"
                         + "Cette application ne peut pas savoir si le jeton a déjà été utilisé : "
                         + "c'est le téléphone du client qui s'en souvient.";
@@ -977,14 +982,13 @@ public class AdminActivity extends Activity {
         LinearLayout k = card();
         k.addView(sectionTitle("Règles de la licence", R.color.blue));
         String[] rules = {
-                "AfreeBot " + MIN_BOT + " et plus n'accepte QUE les jetons de génération 2 (créés ici). Les jetons "
-                        + "distribués avant sont refusés : « jeton d'une ancienne génération ».",
+                "Un jeton = une date limite + le code appareil d'un seul téléphone. Il ne s'active que sur ce téléphone.",
+                "Après la date, le jeton est refusé, même si le client réinstalle l'application ou efface ses données.",
+                "Réinstaller ne redonne aucun jour : la date de fin est écrite dans le jeton, pas dans le téléphone.",
+                "Renouvellement : créez un nouveau jeton (même code appareil, date plus lointaine). Ressaisir un ancien jeton ne rallonge rien.",
+                "Plus de jeton public ni de « durée après activation » : AfreeBot " + MIN_BOT + " et plus refuse ces anciens formats.",
                 "Une licence déjà activée sur un téléphone continue jusqu'à sa date de fin.",
-                "Durée : les jours commencent à l'activation, usage unique par téléphone, cumul si une licence court encore.",
-                "Date limite : valable jusqu'au jour choisi (inclus) pour tous les téléphones ; le ressaisir ne rallonge rien.",
-                "Un jeton lié à un code appareil est refusé sur un autre téléphone.",
-                "Les anciennes versions d'AfreeBot (avant " + MIN_BOT + ") ne lisent pas les jetons de génération 2 : "
-                        + "le client doit mettre l'application à jour."
+                "Si le client change de téléphone (ou le réinitialise), son code appareil change : créez un nouveau jeton."
         };
         for (String r : rules) {
             TextView t = text("•  " + r, 12, R.color.muted, false);

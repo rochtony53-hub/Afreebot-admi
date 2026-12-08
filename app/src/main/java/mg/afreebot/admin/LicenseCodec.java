@@ -12,7 +12,9 @@ import java.util.Locale;
  *
  * Contenu binaire d'un jeton (79 octets) :
  *   [0]      version : GENERATION 2 (jetons actuels) : 3 = duree apres activation ; 4 = valable jusqu'a une date (incluse).
- *            GENERATION 1 (anciens jetons, refuses par AfreeBot 1.9.18 et plus) : 1 = duree ; 2 = date limite.
+ *            GENERATION 1 (anciens jetons) : 1 = duree ; 2 = date limite.
+ *            Depuis AfreeBot 1.9.19 SEUL le format 4 (date limite + appareil) est accepte a l'activation :
+ *            les formats 1, 2 et 3 sont refuses (voir LicenseLogic.activate).
  *   [1..8]   identifiant unique du jeton (8 octets aleatoires)
  *   [9..10]  version 1 : duree en jours (1..3650) ; version 2 : jour limite = 1er janv. 2020 + N jours
  *   [11..14] etiquette d'appareil (0 = utilisable sur n'importe quel appareil)
@@ -195,7 +197,7 @@ final class LicenseCodec {
         int field = ((head[9] & 0xFF) << 8) | (head[10] & 0xFF);
         byte[] id = Arrays.copyOfRange(head, 1, 9);
         byte[] dev = Arrays.copyOfRange(head, 11, 15);
-        boolean legacy = head[0] == LEGACY_VERSION || head[0] == LEGACY_VERSION_UNTIL;
+        boolean legacy = head[0] != VERSION_UNTIL;          // seul le format 4 est encore accepte
         if (head[0] == VERSION_UNTIL || head[0] == LEGACY_VERSION_UNTIL) {
             return new Result(OK, Token.until(id, DATE_BASE_EPOCH_DAY + field, dev, legacy));
         }
@@ -209,14 +211,14 @@ final class LicenseCodec {
 
     /**
      * Generation d'un jeton lu SANS verifier la signature (affichage de l'historique) :
-     * 2 = jeton actuel, 1 = ancien jeton (refuse par AfreeBot >= 1.9.18), 0 = illisible.
+     * 2 = jeton actuel (format 4), 1 = ancien format (refuse par AfreeBot >= 1.9.19), 0 = illisible.
      */
     static int generationOf(String text) {
         byte[] all = unbase32(text);
         if (all == null || all.length != TOKEN_LEN) return 0;
         int v = all[0];
-        if (v == VERSION || v == VERSION_UNTIL) return 2;
-        if (v == LEGACY_VERSION || v == LEGACY_VERSION_UNTIL) return 1;
+        if (v == VERSION_UNTIL) return 2;
+        if (v == VERSION || v == LEGACY_VERSION || v == LEGACY_VERSION_UNTIL) return 1;
         return 0;
     }
 
