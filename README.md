@@ -3,6 +3,12 @@
 Application Android **réservée à l'administrateur** : elle fabrique les **jetons de licence** d'AfreeBot.
 Elle ne fait rien d'autre. (Dépôt `Afreebot-admi`, à garder **privé**.)
 
+## Version 2.3.0 : accueil + barre de navigation, panneaux colorés, alerte « clé différente »
+
+- **Barre du bas** : ACCUEIL · HISTORIQUE · VÉRIFIER · RÉGLAGES. L'accueil garde la création d'un jeton et, dessous, les **panneaux colorés des jetons vendus** (un par admin ; le principal seul les voit). Historique, vérification, réglages du cloud, clé de signature et règles ont chacun leur onglet.
+- Noms affichés : rabe → **Jumjoy**, rasoa → **Tsy Kivy R** (dans l'application seulement ; le serveur garde les noms techniques).
+- **Alerte clé différente** : chaque jeton enregistré porte l'empreinte de la clé qui l'a signé. Un admin dont la clé n'est pas celle du principal reçoit une alerte rouge et **ne peut pas créer de jeton** (AfreeBot les refuserait : « Jeton invalide ») ; le principal voit en rouge les jetons signés avec une autre clé. Pour que cela fonctionne, mettez à jour `cloud/worker.js` et exécutez une fois `ALTER TABLE tokens ADD COLUMN fp TEXT NOT NULL DEFAULT '';` dans la console D1 (voir `cloud/schema.sql`).
+
 ## Version 2.2.2 : listes masquées par défaut
 
 - La carte « Historique » est **masquée** par défaut (bouton AFFICHER / MASQUER, comme la carte Clé).

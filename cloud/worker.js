@@ -63,9 +63,18 @@ async function saveToken(request, env, who) {
   const now = Date.now();
   let created = Number(b.created);
   if (!Number.isFinite(created) || created <= 0 || created > now + 86400000) created = now;
-  const r = await env.DB.prepare(
-    'INSERT OR IGNORE INTO tokens (id, admin, device, until_day, units, days, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-  ).bind(id, who.name, device, until, units, days, note, created).run();
+  const fp = /^[0-9A-F]{4}-[0-9A-F]{4}$/.test(String(b.fp || '').toUpperCase()) ? String(b.fp).toUpperCase() : '';
+  let r;
+  try {
+    r = await env.DB.prepare(
+      'INSERT OR IGNORE INTO tokens (id, admin, device, until_day, units, days, note, created_at, fp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).bind(id, who.name, device, until, units, days, note, created, fp).run();
+  } catch (e) {
+    // base sans la colonne fp (ancien schema) : on enregistre quand meme, sans empreinte
+    r = await env.DB.prepare(
+      'INSERT OR IGNORE INTO tokens (id, admin, device, until_day, units, days, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).bind(id, who.name, device, until, units, days, note, created).run();
+  }
   return json({ ok: true, name: who.name, role: who.role, added: !!(r.meta && r.meta.changes) });
 }
 
@@ -103,18 +112,34 @@ async function summary(url, env, who) {
     a.total += r.total; a.days += r.days; a.today += r.today; a.month += r.month; a.month_days += r.month_days; return a;
   }, { total: 0, days: 0, today: 0, month: 0, month_days: 0 });
   const names = who.role === 'owner' ? parseKeys(env.KEYS).map((k) => k.name) : [who.name];
-  return json({ role: who.role, name: who.name, day: nowDay, names, totals: tot, admins: perAdmin.results || [], byDay: byDay.results || [] });
+  // empreinte de la cle de signature du principal (dernier jeton du principal) : les autres admins s'y comparent
+  let refFp = '';
+  try {
+    const owners = parseKeys(env.KEYS).filter((k) => k.role === 'owner').map((k) => k.name);
+    if (owners.length) {
+      const q = `SELECT fp FROM tokens WHERE fp != '' AND admin IN (${owners.map(() => '?').join(',')}) ORDER BY created_at DESC LIMIT 1`;
+      const x = await env.DB.prepare(q).bind(...owners).all();
+      if (x.results && x.results.length) refFp = x.results[0].fp;
+    }
+  } catch (e) { refFp = ''; }
+  return json({ role: who.role, name: who.name, day: nowDay, names, ref_fp: refFp, totals: tot, admins: perAdmin.results || [], byDay: byDay.results || [] });
 }
 
 async function list(url, env, who) {
   const limit = intIn(url.searchParams.get('limit') || 200, 1, MAX_LIMIT) ?? 200;
   const only = scope(who, url.searchParams.get('admin'));
-  const sql =
-    `SELECT t.id, t.admin, t.device, t.until_day, t.units, t.days, t.note, t.created_at,
+  const build = (withFp) =>
+    `SELECT t.id, t.admin, t.device, t.until_day, t.units, t.days, t.note, t.created_at${withFp ? ', t.fp' : ''},
             (SELECT COUNT(*) FROM tokens x WHERE x.device = t.device) AS device_count
        FROM tokens t ${only ? 'WHERE t.admin = ?1' : ''} ORDER BY t.created_at DESC LIMIT ${limit}`;
-  const st = env.DB.prepare(sql);
-  const r = await (only ? st.bind(only) : st).all();
+  let r;
+  try {
+    const st = env.DB.prepare(build(true));
+    r = await (only ? st.bind(only) : st).all();
+  } catch (e) {
+    const st = env.DB.prepare(build(false));        // ancien schema sans colonne fp
+    r = await (only ? st.bind(only) : st).all();
+  }
   return json({ role: who.role, tokens: r.results || [] });
 }
 

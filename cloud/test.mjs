@@ -91,5 +91,41 @@ check('methode refusee', r.status === 405);
 r = await call('GET', '/autre', 'KEYOWNER');
 check('introuvable', r.status === 404);
 
+// ---- empreinte de la cle de signature (fp) ----
+r = await call('GET', '/api/summary?tz=180', 'KEYRABE');
+check('pas de reference tant que le principal n\'a pas envoye d\'empreinte', r.body.ref_fp === '');
+await call('POST', '/api/token', 'KEYOWNER', tok('00000000000000b1', '1234-ABCD', 4, { fp: 'bc74-f6a0' }));
+await call('POST', '/api/token', 'KEYRABE', tok('00000000000000b2', 'A1B2-C3D4', 4, { fp: '1111-2222' }));
+await call('POST', '/api/token', 'KEYRABE', tok('00000000000000b3', 'A1B2-C3D4', 4, { fp: 'pas valide' }));
+r = await call('GET', '/api/summary?tz=180', 'KEYRABE');
+check('reference = empreinte du principal', r.body.ref_fp === 'BC74-F6A0');
+r = await call('GET', '/api/tokens?limit=50', 'KEYOWNER');
+const fb2 = r.body.tokens.find((t) => t.id === '00000000000000b2');
+const fb3 = r.body.tokens.find((t) => t.id === '00000000000000b3');
+check('empreinte enregistree', fb2 && fb2.fp === '1111-2222');
+check('empreinte invalide ignoree', fb3 && fb3.fp === '');
+
+// ---- ancien schema (sans colonne fp) : tout continue de marcher ----
+const dbOld = new DatabaseSync(':memory:');
+dbOld.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8').split('\n').filter((l) => !l.includes('fp ')).join('\n').replace("created_at INTEGER NOT NULL,", "created_at INTEGER NOT NULL"));
+const envOld = { KEYS: env.KEYS, DB: {
+  prepare(sql) {
+    let args = [];
+    const st = { bind(...a) { args = a; return st; },
+      async run() { const x = dbOld.prepare(sql).run(...args); return { meta: { changes: Number(x.changes) } }; },
+      async all() { return { results: dbOld.prepare(sql).all(...args).map((x) => ({ ...x })) }; } };
+    return st;
+  } } };
+const callOld = async (method, path, key, body) => {
+  const x = await worker.fetch(new Request('https://x.test' + path, { method, headers: { 'x-admin-key': key, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }), envOld);
+  return { status: x.status, body: await x.json().catch(() => null) };
+};
+r = await callOld('POST', '/api/token', 'KEYRABE', tok('00000000000000c1', 'A1B2-C3D4', 5, { fp: 'BC74-F6A0' }));
+check('ancien schema : enregistrement quand meme', r.status === 200 && r.body.added === true);
+r = await callOld('GET', '/api/tokens', 'KEYOWNER');
+check('ancien schema : liste', r.status === 200 && r.body.tokens.length === 1);
+r = await callOld('GET', '/api/summary?tz=180', 'KEYOWNER');
+check('ancien schema : resume', r.status === 200 && r.body.totals.total === 1 && r.body.ref_fp === '');
+
 console.log(`Cloud : ${total} verifications, ${fails} echec(s)`);
 process.exit(fails ? 1 : 0);

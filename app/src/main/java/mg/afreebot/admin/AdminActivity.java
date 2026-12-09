@@ -414,31 +414,160 @@ public class AdminActivity extends Activity {
     //  Interface
     // =====================================================================
 
+    // ---- Navigation (barre du bas) : ACCUEIL · HISTORIQUE · VÉRIFIER · RÉGLAGES ----
+
+    private static final String[] TAB_NAMES = {"Accueil", "Historique", "Vérifier", "Réglages"};
+    private static final int[] TAB_COLORS = {R.color.cyan, R.color.violet, R.color.amber, R.color.pink};
+    private final LinearLayout[] pages = new LinearLayout[4];
+    private final TextView[] navLabels = new TextView[4];
+    private final View[] navBars = new View[4];
+    private ScrollView mainScroll;
+    private TextView keyWarn;
+    private String cloudRefFp = "";
+
     private View buildUi() {
-        ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(c(R.color.bg));
-        sv.setFillViewport(true);
-        sv.setVerticalScrollBarEnabled(false);
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setBackgroundColor(c(R.color.bg));
+
+        mainScroll = new ScrollView(this);
+        mainScroll.setBackgroundColor(c(R.color.bg));
+        mainScroll.setFillViewport(true);
+        mainScroll.setVerticalScrollBarEnabled(false);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(20), dp(16), dp(28));
-        sv.addView(root, new ViewGroup.LayoutParams(MATCH, WRAP));
+        root.setPadding(dp(16), dp(20), dp(16), dp(20));
+        mainScroll.addView(root, new ViewGroup.LayoutParams(MATCH, WRAP));
+        for (int i = 0; i < pages.length; i++) {
+            pages[i] = new LinearLayout(this);
+            pages[i].setOrientation(LinearLayout.VERTICAL);
+            root.addView(pages[i], new LinearLayout.LayoutParams(MATCH, WRAP));
+        }
 
-        root.addView(buildHeader());
-        root.addView(buildStats());
-        root.addView(buildCloudCard());
-        root.addView(buildNewTokenCard());
-        root.addView(buildResultCard());
-        root.addView(buildHistoryCard());
-        root.addView(buildVerifyCard());
-        root.addView(buildRulesCard());
-        root.addView(buildKeyCard());
-
+        // ACCUEIL : en-tete, chiffres, creation d'un jeton, puis les panneaux des jetons vendus (un par admin)
+        pages[0].addView(buildHeader());
+        pages[0].addView(buildStats());
+        pages[0].addView(buildKeyWarn());
+        pages[0].addView(buildNewTokenCard());
+        pages[0].addView(buildResultCard());
+        pages[0].addView(buildCloudCard());
+        // HISTORIQUE
+        pages[1].addView(buildHistoryCard());
+        // VERIFIER
+        pages[2].addView(buildVerifyCard());
+        // REGLAGES : cloud, cle de signature, regles
+        pages[3].addView(buildCloudSettingsCard());
+        pages[3].addView(buildKeyCard());
+        pages[3].addView(buildRulesCard());
         TextView foot = text("Un jeton signé ne peut être fabriqué que par ce téléphone.", 11, R.color.muted, false);
         foot.setGravity(Gravity.CENTER);
         foot.setPadding(dp(8), dp(6), dp(8), dp(8));
-        root.addView(foot, new LinearLayout.LayoutParams(MATCH, WRAP));
-        return sv;
+        pages[3].addView(foot, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        outer.addView(mainScroll, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+        View line = new View(this);
+        line.setBackgroundColor(c(R.color.border));
+        outer.addView(line, new LinearLayout.LayoutParams(MATCH, dp(1)));
+        outer.addView(buildNav(), new LinearLayout.LayoutParams(MATCH, WRAP));
+        showTab(0);
+        return outer;
+    }
+
+    private View buildNav() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setBackgroundColor(c(R.color.card));
+        for (int i = 0; i < TAB_NAMES.length; i++) {
+            final int idx = i;
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER_HORIZONTAL);
+            item.setBackground(ripple(rounded(0x00000000, 0, 0, 0)));
+            item.setClickable(true);
+            View ind = new View(this);
+            navBars[i] = ind;
+            item.addView(ind, new LinearLayout.LayoutParams(dp(36), dp(3)));
+            TextView t = text(TAB_NAMES[i], 11, R.color.muted, true);
+            t.setAllCaps(true);
+            t.setLetterSpacing(0.1f);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(0, dp(12), 0, dp(14));
+            navLabels[i] = t;
+            item.addView(t, new LinearLayout.LayoutParams(WRAP, WRAP));
+            item.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { showTab(idx); }
+            });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, WRAP, 1f);
+            bar.addView(item, p);
+        }
+        return bar;
+    }
+
+    private void showTab(int idx) {
+        for (int i = 0; i < pages.length; i++) {
+            boolean on = i == idx;
+            pages[i].setVisibility(on ? View.VISIBLE : View.GONE);
+            navLabels[i].setTextColor(c(on ? TAB_COLORS[i] : R.color.muted));
+            navBars[i].setBackground(rounded(on ? c(TAB_COLORS[i]) : 0x00000000, 2, 0, 0));
+        }
+        if (mainScroll != null) mainScroll.scrollTo(0, 0);
+    }
+
+    // ---- Alerte : cle de ce telephone differente de celle du principal ----
+
+    private View buildKeyWarn() {
+        keyWarn = text("", 12, R.color.red, true);
+        keyWarn.setBackground(cut(alpha(c(R.color.red), 0x1A), alpha(c(R.color.red), 0xCC), 1, 10));
+        keyWarn.setPadding(dp(12), dp(10), dp(12), dp(10));
+        keyWarn.setVisibility(View.GONE);
+        keyWarn.setLayoutParams(lp(MATCH, WRAP, 0, 0, 0, 14));
+        return keyWarn;
+    }
+
+    private boolean keyMismatch() {
+        return !cloudRefFp.isEmpty() && !cloudRefFp.equalsIgnoreCase(keys.fingerprint());
+    }
+
+    private String keyMismatchText() {
+        return "Clé de ce téléphone : " + keys.fingerprint() + ". Clé du principal : " + cloudRefFp + ".\n"
+                + "Elles sont DIFFÉRENTES : AfreeBot REFUSERA les jetons créés ici. Demandez au principal sa sauvegarde "
+                + "de clé, puis RÉGLAGES → Clé de signature → Restaurer une sauvegarde.";
+    }
+
+    private void updateKeyWarn() {
+        if (keyWarn == null) return;
+        if (keyMismatch()) {
+            keyWarn.setText("⚠ " + keyMismatchText());
+            keyWarn.setVisibility(View.VISIBLE);
+        } else {
+            keyWarn.setVisibility(View.GONE);
+        }
+    }
+
+    /** Nom affiche d'un admin (le serveur garde le nom technique). */
+    private static String alias(String name) {
+        if (name == null) return "";
+        String n = name.trim().toLowerCase(Locale.ROOT);
+        if (n.equals("rabe")) return "Jumjoy";
+        if (n.equals("rasoa")) return "Tsy Kivy R";
+        return name;
+    }
+
+    private View miniStat(String value, String label, int accentRes) {
+        LinearLayout t = new LinearLayout(this);
+        t.setOrientation(LinearLayout.VERTICAL);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(cut(alpha(c(accentRes), 0x1F), alpha(c(accentRes), 0x80), 1, 8));
+        t.setPadding(dp(4), dp(8), dp(4), dp(6));
+        TextView v = text(value, 19, accentRes, true);
+        v.setGravity(Gravity.CENTER);
+        TextView l = text(label, 9, R.color.muted, false);
+        l.setAllCaps(true);
+        l.setLetterSpacing(0.08f);
+        l.setGravity(Gravity.CENTER);
+        t.addView(v, new LinearLayout.LayoutParams(MATCH, WRAP));
+        t.addView(l, new LinearLayout.LayoutParams(MATCH, WRAP));
+        return t;
     }
 
     private String versionName() {
@@ -746,6 +875,15 @@ public class AdminActivity extends Activity {
     }
 
     private void onGenerate() {
+        // 0) la cle de ce telephone doit etre celle du principal, sinon AfreeBot refusera le jeton
+        if (keyMismatch()) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Clé différente de celle du principal")
+                    .setMessage(keyMismatchText())
+                    .setPositiveButton("OK", null)
+                    .show();
+            return;
+        }
         // 1) date de fin (toujours une date absolue)
         long until;
         int days = 0;
@@ -825,6 +963,7 @@ public class AdminActivity extends Activity {
                 rec.put("days", days);
                 rec.put("note", note);
                 rec.put("created", System.currentTimeMillis());
+                rec.put("fp", keys.fingerprint());
                 cloud.enqueue(rec);
             } catch (Exception ignored) { }
             syncCloud();
@@ -849,9 +988,10 @@ public class AdminActivity extends Activity {
     private boolean cloudBusy;
     private final java.util.HashSet<String> cloudOpen = new java.util.HashSet<>();   // admins dont la liste est ouverte
 
+    /** ACCUEIL : etat de la connexion + panneaux des jetons vendus (le principal voit chaque admin). */
     private View buildCloudCard() {
         LinearLayout k = card();
-        k.addView(sectionTitle("Équipe · compteur cloud", R.color.pink));
+        k.addView(sectionTitle("Jetons vendus", R.color.pink));
         cloudStatus = text("", 12, R.color.muted, false);
         k.addView(cloudStatus);
         cloudBody = new LinearLayout(this);
@@ -860,11 +1000,13 @@ public class AdminActivity extends Activity {
         k.addView(outlineButton("Actualiser", R.color.pink, new View.OnClickListener() {
             @Override public void onClick(View v) { syncCloud(); }
         }));
-        k.addView(ghostButton("Réglages du cloud", new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                cloudCfgBox.setVisibility(cloudCfgBox.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
-            }
-        }));
+        return k;
+    }
+
+    /** REGLAGES : adresse du serveur et cle de cet admin. */
+    private View buildCloudSettingsCard() {
+        LinearLayout k = card();
+        k.addView(sectionTitle("Compteur cloud", R.color.pink));
         cloudCfgBox = new LinearLayout(this);
         cloudCfgBox.setOrientation(LinearLayout.VERTICAL);
         cloudCfgBox.addView(label("Adresse du serveur (Worker Cloudflare)"));
@@ -884,12 +1026,14 @@ public class AdminActivity extends Activity {
                 cloud.clear();
                 etCloudUrl.setText("");
                 etCloudKey.setText("");
+                cloudRefFp = "";
+                updateKeyWarn();
                 refreshCloud();
+                toast("Déconnecté");
             }
         }));
         cloudCfgBox.addView(hint("Chaque jeton créé est enregistré sur le serveur : identifiant, code appareil, date/heure limite, "
-                + "jours et note. Le jeton lui-même n'est jamais envoyé. Sans réseau, l'envoi est mis en attente puis repris."));
-        cloudCfgBox.setVisibility(cloud.configured() ? View.GONE : View.VISIBLE);
+                + "jours, note et empreinte de la clé. Le jeton lui-même n'est jamais envoyé. Sans réseau, l'envoi est mis en attente puis repris."));
         k.addView(cloudCfgBox);
         return k;
     }
@@ -903,6 +1047,7 @@ public class AdminActivity extends Activity {
         }
         cloud.saveConfig(u, key);
         cloudStatus.setText("Test de connexion…");
+        toast("Test de connexion…");
         new Thread(new Runnable() {
             @Override public void run() {
                 final CloudSync.Reply r = cloud.request("GET", "/api/me", null);
@@ -921,15 +1066,17 @@ public class AdminActivity extends Activity {
                     @Override public void run() {
                         if (isFinishing()) return;
                         if (r.ok() && !fn.isEmpty()) {
-                            toast("Connecté : " + fn);
-                            cloudCfgBox.setVisibility(View.GONE);
+                            toast("Connecté : " + alias(fn));
                             syncCloud();
+                            showTab(0);
                         } else if (r.status == 401) {
                             cloudStatus.setText("● Clé refusée par le serveur");
                             cloudStatus.setTextColor(c(R.color.red));
+                            toast("Clé refusée par le serveur");
                         } else {
                             cloudStatus.setText("● Serveur injoignable (vérifiez l'adresse et le réseau)");
                             cloudStatus.setTextColor(c(R.color.red));
+                            toast("Serveur injoignable");
                         }
                     }
                 });
@@ -956,7 +1103,7 @@ public class AdminActivity extends Activity {
 
     private void refreshCloud() {
         if (!cloud.configured()) {
-            cloudStatus.setText("● Non configuré : touchez « Réglages du cloud »");
+            cloudStatus.setText("● Non configuré : onglet RÉGLAGES → Compteur cloud");
             cloudStatus.setTextColor(c(R.color.amber));
             cloudBody.removeAllViews();
             return;
@@ -1008,19 +1155,22 @@ public class AdminActivity extends Activity {
             boolean owner = "owner".equals(s.optString("role"));
             cloud.saveIdentity(s.optString("name", cloud.name()), owner ? "owner" : "admin");
             cloudStatus.setTextColor(c(pend > 0 ? R.color.amber : R.color.green));
+            // empreinte de la cle du principal : un autre admin doit avoir LA MEME cle de signature
+            cloudRefFp = owner ? "" : s.optString("ref_fp", "");
+            updateKeyWarn();
             if (!owner) {
                 // admin ordinaire : AUCUN tableau, seulement l'etat de la connexion (le principal seul voit les ventes)
-                cloudStatus.setText("● Connecté : " + s.optString("name") + " · vos jetons sont enregistrés" + queued);
+                cloudStatus.setText("● Connecté : " + alias(s.optString("name")) + " · vos jetons sont enregistrés" + queued);
                 return;
             }
-            cloudStatus.setText("● Connecté : " + s.optString("name") + " (principal : voit tous les admins)" + queued);
+            cloudStatus.setText("● Connecté : " + alias(s.optString("name")) + " (principal : voit tous les admins)" + queued);
 
             JSONObject t = s.getJSONObject("totals");
-            TextView tot = text("JETONS VENDUS  " + t.optInt("total") + " · " + t.optInt("days") + " jours\n"
+            TextView tot = text("TOTAL  " + t.optInt("total") + " jetons · " + t.optInt("days") + " jours vendus\n"
                     + "Aujourd'hui  " + t.optInt("today") + " · Ce mois  " + t.optInt("month") + " (" + t.optInt("month_days") + " j)",
                     14, R.color.text, true);
-            tot.setBackground(cut(c(R.color.field), c(R.color.pink), 1, 8));
-            tot.setPadding(dp(12), dp(10), dp(12), dp(10));
+            tot.setBackground(cut(alpha(c(R.color.pink), 0x14), c(R.color.pink), 2, 12));
+            tot.setPadding(dp(14), dp(12), dp(14), dp(12));
             cloudBody.addView(tot, lp(MATCH, WRAP, 0, 0, 0, 10));
 
             // statistiques par admin
@@ -1034,12 +1184,19 @@ public class AdminActivity extends Activity {
                 stat.put(a.optString("admin"), a);
                 if (!order.contains(a.optString("admin"))) order.add(a.optString("admin"));
             }
-            // jetons par admin
+            // jetons par admin (et ceux signes avec une AUTRE cle : le bot les refuserait)
             java.util.HashMap<String, java.util.ArrayList<JSONObject>> byAdmin = new java.util.HashMap<>();
+            java.util.HashMap<String, Integer> badCount = new java.util.HashMap<>();
+            final String ownFp = keys.fingerprint();
             JSONArray tk = new JSONObject(lst.body).getJSONArray("tokens");
             for (int i = 0; i < tk.length(); i++) {
                 JSONObject r = tk.getJSONObject(i);
                 String n = r.optString("admin");
+                String rfp = r.optString("fp", "");
+                if (!rfp.isEmpty() && !rfp.equalsIgnoreCase(ownFp)) {
+                    Integer old = badCount.get(n);
+                    badCount.put(n, old == null ? 1 : old + 1);
+                }
                 java.util.ArrayList<JSONObject> l = byAdmin.get(n);
                 if (l == null) { l = new java.util.ArrayList<>(); byAdmin.put(n, l); }
                 l.add(r);
@@ -1052,22 +1209,45 @@ public class AdminActivity extends Activity {
                 int accent = accents[ai % accents.length];
                 JSONObject a = stat.get(name);
                 int total = a == null ? 0 : a.optInt("total");
-                // une carte par admin
+                // un panneau (colore) par admin
+                final String nm = name;
+                int bad = badCount.containsKey(name) ? badCount.get(name) : 0;
+                final boolean open0 = cloudOpen.contains(name);
                 LinearLayout box = new LinearLayout(this);
                 box.setOrientation(LinearLayout.VERTICAL);
-                box.setBackground(cut(c(R.color.field), alpha(c(accent), 0xCC), 1, 10));
-                box.setPadding(dp(12), dp(10), dp(12), dp(10));
-                final String nm = name;
-                final boolean open0 = cloudOpen.contains(name);
-                final TextView head = text(name.toUpperCase(Locale.ROOT) + "  ·  " + total + " jeton" + (total > 1 ? "s" : "")
-                        + (total > 0 ? (open0 ? "   ▾" : "   ▸") : ""), 15, accent, true);
-                head.setShadowLayer(dp(4), 0, 0, c(accent));
-                box.addView(head);
-                TextView st = text(a == null ? "Aucun jeton pour l'instant."
-                        : a.optInt("days") + " jours vendus · aujourd'hui " + a.optInt("today") + " · ce mois "
-                        + a.optInt("month") + " (" + a.optInt("month_days") + " j)", 12, R.color.muted, false);
-                st.setPadding(0, dp(2), 0, dp(6));
-                box.addView(st);
+                box.setBackground(cut(alpha(c(accent), 0x14), alpha(c(accent), 0xCC), 2, 14));
+                box.setPadding(dp(14), dp(12), dp(14), dp(12));
+                LinearLayout top = new LinearLayout(this);
+                top.setOrientation(LinearLayout.HORIZONTAL);
+                top.setGravity(Gravity.CENTER_VERTICAL);
+                View bar = new View(this);
+                bar.setBackground(rounded(c(accent), 3, 0, 0));
+                top.addView(bar, lp(dp(5), dp(24), 0, 0, 10, 0));
+                final TextView head = text(alias(name).toUpperCase(Locale.ROOT), 18, accent, true);
+                head.setLetterSpacing(0.1f);
+                head.setShadowLayer(dp(5), 0, 0, c(accent));
+                top.addView(head, new LinearLayout.LayoutParams(0, WRAP, 1f));
+                final TextView arrow = text(total > 0 ? (open0 ? "▾" : "▸") : "", 18, accent, true);
+                top.addView(arrow);
+                box.addView(top);
+                LinearLayout tiles = new LinearLayout(this);
+                tiles.setOrientation(LinearLayout.HORIZONTAL);
+                String[] tv = {String.valueOf(total), a == null ? "0" : String.valueOf(a.optInt("days")),
+                        a == null ? "0" : String.valueOf(a.optInt("today")), a == null ? "0" : String.valueOf(a.optInt("month"))};
+                String[] tl = {"jetons", "jours vendus", "aujourd'hui", "ce mois"};
+                for (int ti = 0; ti < 4; ti++) {
+                    LinearLayout.LayoutParams tp = lp(0, WRAP, ti == 0 ? 0 : 3, 0, ti == 3 ? 0 : 3, 0);
+                    tp.weight = 1f;
+                    tiles.addView(miniStat(tv[ti], tl[ti], accent), tp);
+                }
+                box.addView(tiles, lp(MATCH, WRAP, 0, 10, 0, 6));
+                if (total == 0) box.addView(text("Aucun jeton pour l'instant.", 12, R.color.muted, false));
+                if (bad > 0) {
+                    TextView w = text("⚠ " + bad + " jeton" + (bad > 1 ? "s" : "") + " signé" + (bad > 1 ? "s" : "")
+                            + " avec une AUTRE clé : le bot " + (bad > 1 ? "les" : "le") + " refusera.", 12, R.color.red, true);
+                    w.setPadding(0, dp(2), 0, dp(6));
+                    box.addView(w);
+                }
                 java.util.ArrayList<JSONObject> l = byAdmin.get(name);
                 if (l != null) {
                     // la liste des jetons de cet admin est masquee par defaut : on touche le nom pour l'ouvrir
@@ -1075,13 +1255,12 @@ public class AdminActivity extends Activity {
                     list.setOrientation(LinearLayout.VERTICAL);
                     list.setVisibility(open0 ? View.VISIBLE : View.GONE);
                     box.addView(list);
-                    final String baseHead = name.toUpperCase(Locale.ROOT) + "  ·  " + total + " jeton" + (total > 1 ? "s" : "");
                     box.setClickable(true);
                     box.setOnClickListener(new View.OnClickListener() {
                         @Override public void onClick(View v) {
                             boolean open = list.getVisibility() != View.VISIBLE;
                             list.setVisibility(open ? View.VISIBLE : View.GONE);
-                            head.setText(baseHead + (open ? "   ▾" : "   ▸"));
+                            arrow.setText(open ? "▾" : "▸");
                             if (open) cloudOpen.add(nm); else cloudOpen.remove(nm);
                         }
                     });
@@ -1093,8 +1272,11 @@ public class AdminActivity extends Activity {
                                 + (dc > 1 ? " (×" + dc + ")" : "") + "\n" + r.optInt("days") + " j → "
                                 + fmtEnd(r.optLong("until_day"), r.optInt("units", LicenseCodec.UNITS_PER_DAY))
                                 + (r.optString("note").isEmpty() ? "" : " · " + r.optString("note"));
-                        TextView row = text(line, 12, R.color.text, false);
-                        row.setBackground(cut(c(R.color.card), c(R.color.border), 1, 6));
+                        String rfp = r.optString("fp", "");
+                        boolean wrongKey = !rfp.isEmpty() && !rfp.equalsIgnoreCase(ownFp);
+                        if (wrongKey) line += "\n⚠ clé différente (" + rfp + ") : refusé par le bot";
+                        TextView row = text(line, 12, wrongKey ? R.color.red : R.color.text, false);
+                        row.setBackground(cut(c(R.color.card), c(wrongKey ? R.color.red : R.color.border), 1, 6));
                         row.setPadding(dp(10), dp(6), dp(10), dp(6));
                         row.setTextIsSelectable(true);
                         list.addView(row, lp(MATCH, WRAP, 0, 0, 0, 5));
@@ -1116,7 +1298,7 @@ public class AdminActivity extends Activity {
                     StringBuilder sb = names.get(d);
                     if (sb == null) { sb = new StringBuilder(); names.put(d, sb); sums.put(d, new int[2]); }
                     if (sb.length() > 0) sb.append(", ");
-                    sb.append(r.optString("admin")).append(' ').append(r.optInt("n"));
+                    sb.append(alias(r.optString("admin"))).append(' ').append(r.optInt("n"));
                     sums.get(d)[0] += r.optInt("n");
                     sums.get(d)[1] += r.optInt("days");
                 }
@@ -1170,8 +1352,7 @@ public class AdminActivity extends Activity {
         LinearLayout k = card();
         final LinearLayout hb = new LinearLayout(this);
         hb.setOrientation(LinearLayout.VERTICAL);
-        hb.setVisibility(View.GONE);                       // masque par defaut
-        final TextView toggle = text("AFFICHER", 12, R.color.violet, true);
+        final TextView toggle = text("MASQUER", 12, R.color.violet, true);
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
@@ -1513,6 +1694,7 @@ public class AdminActivity extends Activity {
                     String err = keys.importBackup(e.getText().toString());
                     if (err == null) {
                         pillText.setText("CLÉ RESTAURÉE · EMPREINTE " + keys.fingerprint());
+                        updateKeyWarn();
                         toast("Clé restaurée. Rouvrez l'application pour actualiser l'écran.");
                     } else {
                         toast(err);
