@@ -847,6 +847,7 @@ public class AdminActivity extends Activity {
     private EditText etCloudUrl;
     private EditText etCloudKey;
     private boolean cloudBusy;
+    private final java.util.HashSet<String> cloudOpen = new java.util.HashSet<>();   // admins dont la liste est ouverte
 
     private View buildCloudCard() {
         LinearLayout k = card();
@@ -1056,8 +1057,10 @@ public class AdminActivity extends Activity {
                 box.setOrientation(LinearLayout.VERTICAL);
                 box.setBackground(cut(c(R.color.field), alpha(c(accent), 0xCC), 1, 10));
                 box.setPadding(dp(12), dp(10), dp(12), dp(10));
-                TextView head = text(name.toUpperCase(Locale.ROOT) + "  ·  " + total + " jeton" + (total > 1 ? "s" : ""),
-                        15, accent, true);
+                final String nm = name;
+                final boolean open0 = cloudOpen.contains(name);
+                final TextView head = text(name.toUpperCase(Locale.ROOT) + "  ·  " + total + " jeton" + (total > 1 ? "s" : "")
+                        + (total > 0 ? (open0 ? "   ▾" : "   ▸") : ""), 15, accent, true);
                 head.setShadowLayer(dp(4), 0, 0, c(accent));
                 box.addView(head);
                 TextView st = text(a == null ? "Aucun jeton pour l'instant."
@@ -1067,6 +1070,21 @@ public class AdminActivity extends Activity {
                 box.addView(st);
                 java.util.ArrayList<JSONObject> l = byAdmin.get(name);
                 if (l != null) {
+                    // la liste des jetons de cet admin est masquee par defaut : on touche le nom pour l'ouvrir
+                    final LinearLayout list = new LinearLayout(this);
+                    list.setOrientation(LinearLayout.VERTICAL);
+                    list.setVisibility(open0 ? View.VISIBLE : View.GONE);
+                    box.addView(list);
+                    final String baseHead = name.toUpperCase(Locale.ROOT) + "  ·  " + total + " jeton" + (total > 1 ? "s" : "");
+                    box.setClickable(true);
+                    box.setOnClickListener(new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            boolean open = list.getVisibility() != View.VISIBLE;
+                            list.setVisibility(open ? View.VISIBLE : View.GONE);
+                            head.setText(baseHead + (open ? "   ▾" : "   ▸"));
+                            if (open) cloudOpen.add(nm); else cloudOpen.remove(nm);
+                        }
+                    });
                     int shown = 0;
                     for (JSONObject r : l) {
                         if (shown++ >= 20) break;
@@ -1079,9 +1097,9 @@ public class AdminActivity extends Activity {
                         row.setBackground(cut(c(R.color.card), c(R.color.border), 1, 6));
                         row.setPadding(dp(10), dp(6), dp(10), dp(6));
                         row.setTextIsSelectable(true);
-                        box.addView(row, lp(MATCH, WRAP, 0, 0, 0, 5));
+                        list.addView(row, lp(MATCH, WRAP, 0, 0, 0, 5));
                     }
-                    if (l.size() > 20) box.addView(text("… et " + (l.size() - 20) + " autres", 11, R.color.muted, false));
+                    if (l.size() > 20) list.addView(text("… et " + (l.size() - 20) + " autres", 11, R.color.muted, false));
                 }
                 cloudBody.addView(box, lp(MATCH, WRAP, 0, 0, 0, 10));
             }
@@ -1150,25 +1168,45 @@ public class AdminActivity extends Activity {
 
     private View buildHistoryCard() {
         LinearLayout k = card();
-        k.addView(sectionTitle("Historique", R.color.violet));
-        k.addView(text("Touchez un jeton pour le copier, l'envoyer ou le supprimer de la liste.", 12, R.color.muted, false));
+        final LinearLayout hb = new LinearLayout(this);
+        hb.setOrientation(LinearLayout.VERTICAL);
+        hb.setVisibility(View.GONE);                       // masque par defaut
+        final TextView toggle = text("AFFICHER", 12, R.color.violet, true);
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setClickable(true);
+        View sec = sectionTitle("Historique", R.color.violet);
+        sec.setPadding(0, 0, 0, 0);
+        head.addView(sec, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        head.addView(toggle);
+        head.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean open = hb.getVisibility() != View.VISIBLE;
+                hb.setVisibility(open ? View.VISIBLE : View.GONE);
+                toggle.setText(open ? "MASQUER" : "AFFICHER");
+            }
+        });
+        k.addView(head);
+        k.addView(hb);
+        hb.addView(text("Touchez un jeton pour le copier, l'envoyer ou le supprimer de la liste.", 12, R.color.muted, false));
         etSearch = field("Rechercher (note, appareil, jeton)", false, false);
         etSearch.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c2) { }
             @Override public void onTextChanged(CharSequence s, int a, int b, int c2) { }
             @Override public void afterTextChanged(Editable e) { refreshHistory(); }
         });
-        k.addView(etSearch, lp(MATCH, WRAP, 0, 10, 0, 0));
+        hb.addView(etSearch, lp(MATCH, WRAP, 0, 10, 0, 0));
         historyBox = new LinearLayout(this);
         historyBox.setOrientation(LinearLayout.VERTICAL);
-        k.addView(historyBox, lp(MATCH, WRAP, 0, 10, 0, 0));
-        k.addView(outlineButton("Copier tout l'historique (texte)", R.color.violet, new View.OnClickListener() {
+        hb.addView(historyBox, lp(MATCH, WRAP, 0, 10, 0, 0));
+        hb.addView(outlineButton("Copier tout l'historique (texte)", R.color.violet, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 copy("Historique AfreeBot Admin", exportHistory());
                 toast("Historique copié");
             }
         }));
-        k.addView(ghostButton("Effacer l'historique", new View.OnClickListener() {
+        hb.addView(ghostButton("Effacer l'historique", new View.OnClickListener() {
             @Override public void onClick(View v) {
                 new AlertDialog.Builder(AdminActivity.this)
                         .setTitle("Effacer l'historique ?")

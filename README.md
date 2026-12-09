@@ -3,6 +3,11 @@
 Application Android **réservée à l'administrateur** : elle fabrique les **jetons de licence** d'AfreeBot.
 Elle ne fait rien d'autre. (Dépôt `Afreebot-admi`, à garder **privé**.)
 
+## Version 2.2.2 : listes masquées par défaut
+
+- La carte « Historique » est **masquée** par défaut (bouton AFFICHER / MASQUER, comme la carte Clé).
+- Dans « Équipe · compteur cloud », la liste des jetons de chaque admin est **repliée** : on touche la carte de l'admin (▸ / ▾) pour l'ouvrir. Les totaux restent visibles.
+
 ## Version 2.2.1 : tableau des jetons vendus par admin (réservé au principal)
 
 - Le principal voit **une carte par admin** (ex. roch, rakoto, rasoa) : nombre de jetons, jours vendus, aujourd'hui / ce mois, et la liste de leurs jetons (code appareil, jours, date/heure limite, note).
