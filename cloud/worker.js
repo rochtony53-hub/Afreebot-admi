@@ -102,7 +102,8 @@ async function summary(url, env, who) {
   const tot = (perAdmin.results || []).reduce((a, r) => {
     a.total += r.total; a.days += r.days; a.today += r.today; a.month += r.month; a.month_days += r.month_days; return a;
   }, { total: 0, days: 0, today: 0, month: 0, month_days: 0 });
-  return json({ role: who.role, name: who.name, day: nowDay, totals: tot, admins: perAdmin.results || [], byDay: byDay.results || [] });
+  const names = who.role === 'owner' ? parseKeys(env.KEYS).map((k) => k.name) : [who.name];
+  return json({ role: who.role, name: who.name, day: nowDay, names, totals: tot, admins: perAdmin.results || [], byDay: byDay.results || [] });
 }
 
 async function list(url, env, who) {

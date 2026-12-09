@@ -3,6 +3,11 @@
 Application Android **réservée à l'administrateur** : elle fabrique les **jetons de licence** d'AfreeBot.
 Elle ne fait rien d'autre. (Dépôt `Afreebot-admi`, à garder **privé**.)
 
+## Version 2.2.1 : tableau des jetons vendus par admin (réservé au principal)
+
+- Le principal voit **une carte par admin** (ex. roch, rakoto, rasoa) : nombre de jetons, jours vendus, aujourd'hui / ce mois, et la liste de leurs jetons (code appareil, jours, date/heure limite, note).
+- Les admins ordinaires (rakoto, rasoa…) ne voient **aucun tableau** : seulement l'état de la connexion. Pour afficher aussi les admins qui n'ont encore vendu aucun jeton, redéployez le `cloud/worker.js` de cette version.
+
 ## Version 2.2 : heure limite + compteur cloud de l'équipe
 
 - **Heure limite** : choisissez « jusqu'à 23h » (ou une autre heure, par tranche de 10 min) pour le dernier jour. Le jeton s'arrête à cette heure précise. Sans heure : jusqu'à minuit comme avant. Il faut **AfreeBot 1.9.22 ou plus** pour un jeton à heure limite.

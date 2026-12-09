@@ -974,7 +974,7 @@ public class AdminActivity extends Activity {
     private void loadCloud() {
         int tz = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000;
         final CloudSync.Reply sum = cloud.request("GET", "/api/summary?tz=" + tz, null);
-        final CloudSync.Reply lst = sum.ok() ? cloud.request("GET", "/api/tokens?limit=60", null) : sum;
+        final CloudSync.Reply lst = sum.ok() ? cloud.request("GET", "/api/tokens?limit=400", null) : sum;
         final int pend = cloud.pending();
         runOnUiThread(new Runnable() {
             @Override public void run() {
@@ -1006,31 +1006,87 @@ public class AdminActivity extends Activity {
             JSONObject s = new JSONObject(sum.body);
             boolean owner = "owner".equals(s.optString("role"));
             cloud.saveIdentity(s.optString("name", cloud.name()), owner ? "owner" : "admin");
-            cloudStatus.setText("● Connecté : " + s.optString("name") + (owner ? " (principal : voit tous les admins)" : " (voit ses jetons)") + queued);
             cloudStatus.setTextColor(c(pend > 0 ? R.color.amber : R.color.green));
+            if (!owner) {
+                // admin ordinaire : AUCUN tableau, seulement l'etat de la connexion (le principal seul voit les ventes)
+                cloudStatus.setText("● Connecté : " + s.optString("name") + " · vos jetons sont enregistrés" + queued);
+                return;
+            }
+            cloudStatus.setText("● Connecté : " + s.optString("name") + " (principal : voit tous les admins)" + queued);
 
             JSONObject t = s.getJSONObject("totals");
-            TextView tot = text("TOTAL  " + t.optInt("total") + " jetons · " + t.optInt("days") + " jours vendus\n"
+            TextView tot = text("JETONS VENDUS  " + t.optInt("total") + " · " + t.optInt("days") + " jours\n"
                     + "Aujourd'hui  " + t.optInt("today") + " · Ce mois  " + t.optInt("month") + " (" + t.optInt("month_days") + " j)",
                     14, R.color.text, true);
             tot.setBackground(cut(c(R.color.field), c(R.color.pink), 1, 8));
             tot.setPadding(dp(12), dp(10), dp(12), dp(10));
-            cloudBody.addView(tot, lp(MATCH, WRAP, 0, 0, 0, 8));
+            cloudBody.addView(tot, lp(MATCH, WRAP, 0, 0, 0, 10));
 
+            // statistiques par admin
+            java.util.HashMap<String, JSONObject> stat = new java.util.HashMap<>();
+            java.util.ArrayList<String> order = new java.util.ArrayList<>();
+            JSONArray nm = s.optJSONArray("names");
+            if (nm != null) for (int i = 0; i < nm.length(); i++) order.add(nm.getString(i));
             JSONArray ad = s.getJSONArray("admins");
-            if (owner || ad.length() > 1) {
-                cloudBody.addView(label("Par admin"));
-                for (int i = 0; i < ad.length(); i++) {
-                    JSONObject a = ad.getJSONObject(i);
-                    TextView row = text(a.optString("admin") + "  ·  " + a.optInt("total") + " jetons · " + a.optInt("days") + " j\n"
-                            + "aujourd'hui " + a.optInt("today") + " · ce mois " + a.optInt("month") + " (" + a.optInt("month_days") + " j)",
-                            13, R.color.text, false);
-                    row.setBackground(cut(c(R.color.field), c(R.color.border), 1, 8));
-                    row.setPadding(dp(12), dp(8), dp(12), dp(8));
-                    cloudBody.addView(row, lp(MATCH, WRAP, 0, 0, 0, 6));
+            for (int i = 0; i < ad.length(); i++) {
+                JSONObject a = ad.getJSONObject(i);
+                stat.put(a.optString("admin"), a);
+                if (!order.contains(a.optString("admin"))) order.add(a.optString("admin"));
+            }
+            // jetons par admin
+            java.util.HashMap<String, java.util.ArrayList<JSONObject>> byAdmin = new java.util.HashMap<>();
+            JSONArray tk = new JSONObject(lst.body).getJSONArray("tokens");
+            for (int i = 0; i < tk.length(); i++) {
+                JSONObject r = tk.getJSONObject(i);
+                String n = r.optString("admin");
+                java.util.ArrayList<JSONObject> l = byAdmin.get(n);
+                if (l == null) { l = new java.util.ArrayList<>(); byAdmin.put(n, l); }
+                l.add(r);
+                if (!order.contains(n)) order.add(n);
+            }
+            int[] accents = {R.color.cyan, R.color.violet, R.color.amber, R.color.green, R.color.pink};
+            SimpleDateFormat f = new SimpleDateFormat("dd/MM HH:mm", Locale.FRANCE);
+            for (int ai = 0; ai < order.size(); ai++) {
+                String name = order.get(ai);
+                int accent = accents[ai % accents.length];
+                JSONObject a = stat.get(name);
+                int total = a == null ? 0 : a.optInt("total");
+                // une carte par admin
+                LinearLayout box = new LinearLayout(this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                box.setBackground(cut(c(R.color.field), alpha(c(accent), 0xCC), 1, 10));
+                box.setPadding(dp(12), dp(10), dp(12), dp(10));
+                TextView head = text(name.toUpperCase(Locale.ROOT) + "  ·  " + total + " jeton" + (total > 1 ? "s" : ""),
+                        15, accent, true);
+                head.setShadowLayer(dp(4), 0, 0, c(accent));
+                box.addView(head);
+                TextView st = text(a == null ? "Aucun jeton pour l'instant."
+                        : a.optInt("days") + " jours vendus · aujourd'hui " + a.optInt("today") + " · ce mois "
+                        + a.optInt("month") + " (" + a.optInt("month_days") + " j)", 12, R.color.muted, false);
+                st.setPadding(0, dp(2), 0, dp(6));
+                box.addView(st);
+                java.util.ArrayList<JSONObject> l = byAdmin.get(name);
+                if (l != null) {
+                    int shown = 0;
+                    for (JSONObject r : l) {
+                        if (shown++ >= 20) break;
+                        int dc = r.optInt("device_count", 1);
+                        String line = f.format(new Date(r.optLong("created_at"))) + " · " + r.optString("device")
+                                + (dc > 1 ? " (×" + dc + ")" : "") + "\n" + r.optInt("days") + " j → "
+                                + fmtEnd(r.optLong("until_day"), r.optInt("units", LicenseCodec.UNITS_PER_DAY))
+                                + (r.optString("note").isEmpty() ? "" : " · " + r.optString("note"));
+                        TextView row = text(line, 12, R.color.text, false);
+                        row.setBackground(cut(c(R.color.card), c(R.color.border), 1, 6));
+                        row.setPadding(dp(10), dp(6), dp(10), dp(6));
+                        row.setTextIsSelectable(true);
+                        box.addView(row, lp(MATCH, WRAP, 0, 0, 0, 5));
+                    }
+                    if (l.size() > 20) box.addView(text("… et " + (l.size() - 20) + " autres", 11, R.color.muted, false));
                 }
+                cloudBody.addView(box, lp(MATCH, WRAP, 0, 0, 0, 10));
             }
 
+            // par jour
             JSONArray bd = s.getJSONArray("byDay");
             if (bd.length() > 0) {
                 cloudBody.addView(label("Par jour (création)"));
@@ -1055,24 +1111,6 @@ public class AdminActivity extends Activity {
                     row.setPadding(dp(4), dp(2), dp(4), dp(2));
                     cloudBody.addView(row);
                 }
-            }
-
-            JSONArray tk = new JSONObject(lst.body).getJSONArray("tokens");
-            cloudBody.addView(label(owner ? "Derniers jetons (tous les admins)" : "Mes derniers jetons"));
-            if (tk.length() == 0) cloudBody.addView(text("Aucun jeton enregistré pour l'instant.", 12, R.color.muted, false));
-            SimpleDateFormat f = new SimpleDateFormat("dd/MM HH:mm", Locale.FRANCE);
-            for (int i = 0; i < tk.length(); i++) {
-                JSONObject r = tk.getJSONObject(i);
-                int dc = r.optInt("device_count", 1);
-                String line = f.format(new Date(r.optLong("created_at"))) + " · " + r.optString("admin") + "\n"
-                        + r.optString("device") + (dc > 1 ? "  (×" + dc + ")" : "") + " · " + r.optInt("days") + " j → "
-                        + fmtEnd(r.optLong("until_day"), r.optInt("units", LicenseCodec.UNITS_PER_DAY))
-                        + (r.optString("note").isEmpty() ? "" : "\n" + r.optString("note"));
-                TextView row = text(line, 12, R.color.text, false);
-                row.setBackground(cut(c(R.color.field), c(R.color.border), 1, 6));
-                row.setPadding(dp(10), dp(6), dp(10), dp(6));
-                row.setTextIsSelectable(true);
-                cloudBody.addView(row, lp(MATCH, WRAP, 0, 0, 0, 5));
             }
         } catch (Exception e) {
             cloudStatus.setText("● Réponse du serveur illisible");

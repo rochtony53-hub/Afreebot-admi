@@ -66,7 +66,9 @@ check('totaux', r.body.totals.total === 5 && r.body.totals.days === 40 + 90 + 4)
 check("aujourd'hui", r.body.totals.today === 5 && r.body.admins.every((a) => a.today === a.total));
 check('par jour', r.body.byDay.length === 3 && r.body.byDay[0].day === r.body.day);
 
+check('owner : noms de tous les admins configures', JSON.stringify(r.body.names) === JSON.stringify(['tonia', 'rabe', 'rasoa']));
 r = await call('GET', '/api/summary?tz=180', 'KEYRABE');
+check('admin : seulement son nom', JSON.stringify(r.body.names) === JSON.stringify(['rabe']));
 check('admin : voit seulement le sien', r.body.admins.length === 1 && r.body.admins[0].admin === 'rabe' && r.body.totals.total === 3);
 r = await call('GET', '/api/summary?tz=180&admin=rasoa', 'KEYRABE');
 check("admin ne peut pas demander un autre", r.body.admins.length === 1 && r.body.admins[0].admin === 'rabe');
