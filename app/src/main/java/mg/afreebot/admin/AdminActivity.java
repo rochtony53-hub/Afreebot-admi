@@ -1210,7 +1210,7 @@ public class AdminActivity extends Activity {
                 JSONObject a = stat.get(name);
                 int total = a == null ? 0 : a.optInt("total");
                 // un panneau (colore) par admin
-                final String nm = name;
+                final String adminKey = name;
                 int bad = badCount.containsKey(name) ? badCount.get(name) : 0;
                 final boolean open0 = cloudOpen.contains(name);
                 LinearLayout box = new LinearLayout(this);
@@ -1261,7 +1261,7 @@ public class AdminActivity extends Activity {
                             boolean open = list.getVisibility() != View.VISIBLE;
                             list.setVisibility(open ? View.VISIBLE : View.GONE);
                             arrow.setText(open ? "▾" : "▸");
-                            if (open) cloudOpen.add(nm); else cloudOpen.remove(nm);
+                            if (open) cloudOpen.add(adminKey); else cloudOpen.remove(adminKey);
                         }
                     });
                     int shown = 0;
