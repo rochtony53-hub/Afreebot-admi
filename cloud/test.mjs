@@ -105,9 +105,88 @@ const fb3 = r.body.tokens.find((t) => t.id === '00000000000000b3');
 check('empreinte enregistree', fb2 && fb2.fp === '1111-2222');
 check('empreinte invalide ignoree', fb3 && fb3.fp === '');
 
+// ---- produits (AfreeBot / TurboBot), heures, reinitialisation ----
+const mk = (schemaFilter) => {
+  const d = new DatabaseSync(':memory:');
+  let sql = readFileSync(new URL('./schema.sql', import.meta.url), 'utf8');
+  if (schemaFilter) sql = sql.split('\n').filter(schemaFilter).join('\n').replace(/,([ \t]*(?:--[^\n]*)?\n\);)/, '$1');
+  d.exec(sql);
+  const e = { KEYS: env.KEYS, DB: { prepare(q) { let args = [];
+    const st = { bind(...a) { args = a; return st; },
+      async run() { const x = d.prepare(q).run(...args); return { meta: { changes: Number(x.changes) } }; },
+      async all() { return { results: d.prepare(q).all(...args).map((x) => ({ ...x })) }; } };
+    return st; } } };
+  const cl = async (method, path, key, body) => {
+    const x = await worker.fetch(new Request('https://x.test' + path, { method, headers: { 'x-admin-key': key, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }), e);
+    return { status: x.status, body: await x.json().catch(() => null) };
+  };
+  return { cl, d };
+};
+{
+  const { cl } = mk(null);
+  r = await cl('POST', '/api/token', 'KEYRABE', tok('00000000000000d1', 'A1B2-C3D4', 30));
+  check('produit par defaut : afree', r.status === 200 && r.body.added === true);
+  r = await cl('POST', '/api/token', 'KEYRABE', tok('00000000000000d2', 'A1B2-C3D4', 0, { product: 'turbo', hours: 2, units: 40 }));
+  check('turbo, 0 jour 2 heures', r.status === 200 && r.body.added === true);
+  await cl('POST', '/api/token', 'KEYRASOA', tok('00000000000000d3', 'FFFF-0000', 0, { product: 'turbo', hours: 4, units: 60 }));
+  await cl('POST', '/api/token', 'KEYRASOA', tok('00000000000000d4', 'FFFF-0000', 7, { product: 'turbo' }));
+  await cl('POST', '/api/token', 'KEYOWNER', tok('00000000000000d5', '1234-ABCD', 90, { product: 'afree' }));
+  r = await cl('POST', '/api/token', 'KEYRABE', tok('00000000000000d6', 'A1B2-C3D4', 1, { product: 'autre' }));
+  check('produit inconnu refuse', r.status === 400);
+  r = await cl('POST', '/api/token', 'KEYRABE', tok('00000000000000d7', 'A1B2-C3D4', 1, { hours: -1 }));
+  check('heures negatives refusees', r.status === 400);
+
+  r = await cl('GET', '/api/summary?tz=180', 'KEYOWNER');
+  const by2 = Object.fromEntries(r.body.admins.map((a) => [a.admin, a]));
+  check('total : 5 jetons, 37 jours... ', r.body.totals.total === 5 && r.body.totals.days === 30 + 0 + 0 + 7 + 90);
+  check('total : 6 heures vendues', r.body.totals.hours === 6);
+  check('rasoa : 2 jetons, 7 j + 4 h', by2.rasoa.total === 2 && by2.rasoa.days === 7 && by2.rasoa.hours === 4);
+  check('par produit : afree 2 / turbo 3', r.body.products.afree.total === 2 && r.body.products.turbo.total === 3);
+  check('par produit : turbo 7 j + 6 h', r.body.products.turbo.days === 7 && r.body.products.turbo.hours === 6);
+  check('byProduct par admin', r.body.byProduct.some((x) => x.admin === 'rasoa' && x.product === 'turbo' && x.total === 2 && x.hours === 4));
+  r = await cl('GET', '/api/tokens?limit=50', 'KEYOWNER');
+  const d2 = r.body.tokens.find((t) => t.id === '00000000000000d2');
+  check('liste : produit et heures', d2.product === 'turbo' && d2.hours === 2 && d2.days === 0 && d2.units === 40);
+
+  r = await cl('POST', '/api/reset', 'KEYRABE', { confirm: 'RESET' });
+  check('reinitialisation refusee a un admin ordinaire', r.status === 403);
+  r = await cl('POST', '/api/reset', 'KEYRASOA', { confirm: 'RESET' });
+  check('reinitialisation refusee a rasoa', r.status === 403);
+  r = await cl('GET', '/api/summary?tz=180', 'KEYOWNER');
+  check('rien n\'a ete supprime par les refus', r.body.totals.total === 5);
+  r = await cl('POST', '/api/reset', 'KEYOWNER');
+  check('reinitialisation sans confirmation refusee', r.status === 400);
+  r = await cl('POST', '/api/reset', 'KEYOWNER', { confirm: 'oui' });
+  check('mauvaise confirmation refusee', r.status === 400);
+  r = await cl('GET', '/api/summary?tz=180', 'KEYOWNER');
+  check('toujours 5 jetons', r.body.totals.total === 5);
+  r = await cl('POST', '/api/reset', 'KEYOWNER', { confirm: 'RESET' });
+  check('principal : remise a 0 (5 supprimes)', r.status === 200 && r.body.ok === true && r.body.deleted === 5);
+  r = await cl('GET', '/api/summary?tz=180', 'KEYOWNER');
+  check('compteurs a 0 pour tous', r.body.totals.total === 0 && r.body.totals.days === 0 && r.body.admins.length === 0 && r.body.products.turbo.total === 0);
+  r = await cl('GET', '/api/summary?tz=180', 'KEYRABE');
+  check('rabe aussi a 0', r.body.totals.total === 0);
+  r = await cl('POST', '/api/token', 'KEYRABE', tok('00000000000000e1', 'A1B2-C3D4', 3));
+  check('on peut recommencer apres la remise a 0', r.status === 200 && r.body.added === true);
+}
+{
+  // base avec fp mais SANS product/hours (migration a moitie faite) : AfreeBot simple OK, TurboBot/heures en attente (500)
+  const { cl } = mk((l) => !l.includes('product ') && !l.includes('hours '));
+  r = await cl('POST', '/api/token', 'KEYRABE', tok('00000000000000f1', 'A1B2-C3D4', 5, { fp: 'BC74-F6A0' }));
+  check('schema sans product : afree simple accepte', r.status === 200 && r.body.added === true);
+  r = await cl('POST', '/api/token', 'KEYRABE', tok('00000000000000f2', 'A1B2-C3D4', 0, { product: 'turbo', hours: 2, units: 40 }));
+  check('schema sans product : turbo refuse en 500 (reste en file d\'attente)', r.status === 500 && r.body.error === 'schema');
+  r = await cl('POST', '/api/token', 'KEYRABE', tok('00000000000000f3', 'A1B2-C3D4', 0, { hours: 3, units: 50 }));
+  check('schema sans hours : jeton a heures refuse en 500', r.status === 500);
+  r = await cl('GET', '/api/summary?tz=180', 'KEYOWNER');
+  check('schema sans product : resume OK (tout afree)', r.status === 200 && r.body.totals.total === 1 && r.body.products.afree.total === 1 && r.body.totals.hours === 0);
+  r = await cl('GET', '/api/tokens', 'KEYOWNER');
+  check('schema sans product : liste OK', r.status === 200 && r.body.tokens.length === 1);
+}
+
 // ---- ancien schema (sans colonne fp) : tout continue de marcher ----
 const dbOld = new DatabaseSync(':memory:');
-dbOld.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8').split('\n').filter((l) => !l.includes('fp ')).join('\n').replace("created_at INTEGER NOT NULL,", "created_at INTEGER NOT NULL"));
+dbOld.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8').split('\n').filter((l) => !l.includes('fp ') && !l.includes('product ') && !l.includes('hours ')).join('\n').replace("created_at INTEGER NOT NULL,", "created_at INTEGER NOT NULL"));
 const envOld = { KEYS: env.KEYS, DB: {
   prepare(sql) {
     let args = [];

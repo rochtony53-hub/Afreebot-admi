@@ -29,6 +29,16 @@ et la note. Il ne peut donc pas fabriquer de jeton. La clé de signature reste d
 Les autres admins doivent avoir **la même clé de signature** que le principal (carte « Clé » de l'Admin : sauvegarde /
 restauration), sinon leurs jetons ne seront pas acceptés par AfreeBot.
 
+## Mise à jour vers la version 2.4 (AfreeBot + TurboBot, heures, remise à 0)
+1. Console D1 de la base : exécuter **une ligne à la fois** :
+   `ALTER TABLE tokens ADD COLUMN product TEXT NOT NULL DEFAULT 'afree';`
+   puis `ALTER TABLE tokens ADD COLUMN hours INTEGER NOT NULL DEFAULT 0;`
+2. Worker > Modifier le code : remplacer tout par le nouveau `worker.js`, puis **Deploy**.
+3. Rien d'autre (liaison `DB` et variable `KEYS` inchangées). Les anciens jetons restent comptés comme « AfreeBot ».
+Tant que les 2 lignes SQL ne sont pas faites, les jetons AfreeBot normaux sont enregistrés comme avant ; les jetons TurboBot et ceux « avec heures »
+restent en attente dans l'Admin et partent tout seuls après la mise à jour.
+La remise à 0 (`POST /api/reset`, corps `{"confirm":"RESET"}`) n'est acceptée que pour une clé de rôle `owner`.
+
 ## Changer / retirer un admin
 Modifiez le secret `KEYS` (retirer une clé coupe l'accès immédiatement). Les jetons déjà enregistrés restent.
 

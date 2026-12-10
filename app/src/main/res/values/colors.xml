@@ -18,4 +18,6 @@
     <color name="cyan">#19C8FF</color>
     <color name="pink">#FF2D55</color>
     <color name="violet">#8B5CF6</color>
+    <!-- TurboBot -->
+    <color name="orange">#FF7A18</color>
 </resources>

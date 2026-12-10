@@ -3,6 +3,18 @@
 Application Android **réservée à l'administrateur** : elle fabrique les **jetons de licence** d'AfreeBot.
 Elle ne fait rien d'autre. (Dépôt `Afreebot-admi`, à garder **privé**.)
 
+## Version 2.4.0 : AfreeBot + TurboBot dans un seul admin, « 0 jour + heures », remise à 0
+- **Deux produits, un admin, un serveur** : le choix « Produit » (AfreeBot / TurboBot) se fait en haut de « Nouveau jeton ».
+  Le code appareil de TurboBot commence par `TB-` : le produit se règle tout seul quand on le colle. Un jeton AfreeBot ne marche pas
+  dans TurboBot (et inversement) : le code appareil de chaque application est calculé différemment.
+- **Durée = jours + heures** à partir de maintenant : `0 jour 2 heures`, `0 jour 4 heures` (essais), `30 jours`, `1 jour 6 heures`…
+  Les essais comptent 0 jour dans les compteurs (+ les heures). Boutons rapides : 2 H, 4 H, 12 H, 4 J, 7 J, 30 J, 90 J.
+- Les compteurs « jetons vendus » séparent AfreeBot / TurboBot et affichent les heures (ex. `7j+4h`).
+- **Réinitialiser (remettre à 0)** : bouton rouge, réservé au PRINCIPAL (le serveur refuse les autres admins). Supprime les jetons vendus
+  de tous les admins après confirmation (taper RESET). Les jetons déjà donnés aux clients restent valides.
+- Réglages > Clé : une 2e commande Termux installe la même clé publique dans TurboBot.
+- **Serveur à mettre à jour** (une seule fois) : nouveau `cloud/worker.js` + 2 commandes SQL (voir `cloud/README.md`).
+
 ## Version 2.3.0 : accueil + barre de navigation, panneaux colorés, alerte « clé différente »
 
 - **Barre du bas** : ACCUEIL · HISTORIQUE · VÉRIFIER · RÉGLAGES. L'accueil garde la création d'un jeton et, dessous, les **panneaux colorés des jetons vendus** (un par admin ; le principal seul les voit). Historique, vérification, réglages du cloud, clé de signature et règles ont chacun leur onglet.
