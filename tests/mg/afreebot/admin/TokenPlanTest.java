@@ -105,6 +105,33 @@ public class TokenPlanTest {
         check("UTC 23:05 + 2 h = 01:05 lendemain -> arrondi 01:10", p.until == TokenPlan.localEpochDay(nowU, utc) + 1 && p.units == 7);
         check("UTC : fin >= 2 h", TokenPlan.endMs(p.until, p.units, utc) >= nowU + 2 * 3600000L);
 
+        // ---- jeton public : date limite, 30 jours au plus ----
+        p = TokenPlan.computePublic(today + 7, D, now, tz);
+        check("public +7 j accepte", p.err == null && p.until == today + 7 && p.days == 7);
+        p = TokenPlan.computePublic(today + 30, D, now, tz);
+        check("public +30 j (fin de journee) accepte", p.err == null && p.until == today + 30);
+        check("public +30 j : fin < 31 j apres maintenant", TokenPlan.endMs(p.until, p.units, tz) - now <= 31L * 86400000L);
+        p = TokenPlan.computePublic(today + 31, D, now, tz);
+        check("public +31 j refuse", p.err != null);
+        p = TokenPlan.computePublic(today - 1, D, now, tz);
+        check("public hier refuse", p.err != null);
+        p = TokenPlan.computePublic(today, D, now, tz);
+        check("public aujourd'hui accepte (0 jour + heures)", p.err == null && p.days == 0 && p.hours == 19);
+        p = TokenPlan.computePublic(today + 3, 120, now, tz);
+        check("public +3 j jusqu'a 20h accepte", p.err == null && p.units == 120);
+        long justAfterMidnight = at(tz, 2026, 12, 10, 0, 5, 0);
+        long t0 = TokenPlan.localEpochDay(justAfterMidnight, tz);
+        p = TokenPlan.computePublic(t0 + 30, D, justAfterMidnight, tz);
+        check("public +30 j a 00:05 : jamais accepte au-dela de 31 j", p.err != null
+                || TokenPlan.endMs(p.until, p.units, tz) - justAfterMidnight <= 31L * 86400000L);
+        for (int hh = 0; hh < 24; hh++) {
+            long n2 = at(tz, 2026, 12, 10, hh, 30, 0);
+            long t2 = TokenPlan.localEpochDay(n2, tz);
+            TokenPlan q = TokenPlan.computePublic(t2 + 30, D, n2, tz);
+            check("public +30 j a " + hh + "h30 : fin <= 31 j", q.err != null
+                    || TokenPlan.endMs(q.until, q.units, tz) - n2 <= 31L * 86400000L);
+        }
+
         // ---- affichage ----
         check("durText 0 j 2 h", TokenPlan.durText(0, 2).equals("0 j 2 h"));
         check("durText 30 j", TokenPlan.durText(30, 0).equals("30 j"));

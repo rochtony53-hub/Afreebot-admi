@@ -162,6 +162,20 @@ public class LicenseCodecTest {
         LicenseCodec.Result rb = LicenseCodec.verify(kp.getPublic(), LicenseCodec.createUntil(kp.getPrivate(), id, until, dev));
         check("date limite liee a un appareil", rb.code == LicenseCodec.OK && rb.token.isDeviceBound() && Arrays.equals(rb.token.device, dev));
 
+        // --- jeton PUBLIC (essai) : appareil 0000, date limite, tout telephone ---
+        byte[] none4 = new byte[4];
+        long dp = java.time.LocalDate.of(2026, 12, 20).toEpochDay();
+        LicenseCodec.Result pb4 = LicenseCodec.verify(kp.getPublic(), LicenseCodec.createUntil(kp.getPrivate(), id, dp, none4));
+        check("public v4 : valide, non lie", pb4.code == LicenseCodec.OK && !pb4.token.isDeviceBound() && pb4.token.absolute && !pb4.token.legacy);
+        check("public v4 : date conservee, fin de journee", pb4.token.untilEpochDay == dp && pb4.token.untilUnits == 144);
+        LicenseCodec.Result pb5 = LicenseCodec.verify(kp.getPublic(), LicenseCodec.createUntilAt(kp.getPrivate(), id, dp, 120, none4));
+        check("public v5 : valide, non lie, 20h", pb5.code == LicenseCodec.OK && !pb5.token.isDeviceBound() && pb5.token.untilUnits == 120);
+        check("public : autre cle refusee", LicenseCodec.verify(other.getPublic(), LicenseCodec.createUntil(kp.getPrivate(), id, dp, none4)).code == LicenseCodec.BAD_SIGNATURE);
+        check("public != lie (jetons differents)", !LicenseCodec.createUntil(kp.getPrivate(), id, dp, none4).equals(LicenseCodec.createUntil(kp.getPrivate(), id, dp, dev)));
+        byte[] pbRaw = LicenseCodec.unbase32(LicenseCodec.createUntil(kp.getPrivate(), id, dp, none4));
+        pbRaw[11] = 1;                                                // on « colle » un appareil sur un jeton public : la signature casse
+        check("public : lui ajouter un appareil casse la signature", LicenseCodec.verify(kp.getPublic(), LicenseCodec.base32(pbRaw)).code == LicenseCodec.BAD_SIGNATURE);
+
         // --- format 5 : date + HEURE limite ---
         long d5 = java.time.LocalDate.of(2026, 12, 30).toEpochDay();
         LicenseCodec.Result r5 = LicenseCodec.verify(kp.getPublic(), LicenseCodec.createUntilAt(kp.getPrivate(), id, d5, 138, dev));  // 23h00

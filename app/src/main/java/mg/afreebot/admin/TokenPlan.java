@@ -101,6 +101,22 @@ final class TokenPlan {
         return p;
     }
 
+    /** Jeton public (essai, tout telephone) : au plus 30 jours. TurboBot refuse un jeton public valable plus de 31 jours. */
+    static final int PUBLIC_MAX_DAYS = 30;
+    /** Marge de 10 min sous les 31 jours de TurboBot (horloge du client, arrondis). */
+    static final long PUBLIC_MAX_MS = 31L * 86400000L - 10L * 60000L;
+
+    /** Fin d'un jeton public : une date limite (+ heure limite), au plus {@link #PUBLIC_MAX_DAYS} jours a partir d'aujourd'hui. */
+    static TokenPlan computePublic(long untilEpochDay, int endUnits, long nowMs, TimeZone tz) {
+        TokenPlan p = compute(true, untilEpochDay, endUnits, 0, 0, nowMs, tz);
+        if (p.err != null) return p;
+        long today = localEpochDay(nowMs, tz);
+        if (p.until > today + PUBLIC_MAX_DAYS || endMs(p.until, p.units, tz) - nowMs > PUBLIC_MAX_MS) {
+            p.err = "Jeton public : " + PUBLIC_MAX_DAYS + " jours au maximum à partir d'aujourd'hui";
+        }
+        return p;
+    }
+
     static String fmtUnits(int units) {
         int min = units * 10;
         return String.format(java.util.Locale.FRANCE, "%02d:%02d", (min / 60) % 24, min % 60);

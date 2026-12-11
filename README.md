@@ -3,6 +3,17 @@
 Application Android **réservée à l'administrateur** : elle fabrique les **jetons de licence** d'AfreeBot.
 Elle ne fait rien d'autre. (Dépôt `Afreebot-admi`, à garder **privé**.)
 
+## Version 2.5.0 : jeton PUBLIC (essai) pour tout téléphone, TurboBot
+- Dans « Nouveau jeton », choisissez **Public · essai** : un jeton **sans code appareil**, valable sur **n'importe quel téléphone** jusqu'à une date limite
+  (raccourcis Demain, +3 j, +7 j, +15 j, +30 j, sélecteur de date, heure limite facultative). **30 jours au maximum.**
+- **TurboBot seulement** (1.6.0+, testé avec la logique de TurboBot 1.8.5). AfreeBot refuse les jetons publics, rien n'a été changé dans AfreeBot.
+- Une fenêtre de confirmation rappelle que quiconque reçoit le jeton peut l'utiliser et le transmettre.
+- **Pas de changement du serveur** : `cloud/worker.js` et D1 restent tels quels. Un jeton public n'est **pas envoyé au serveur** ni compté dans
+  « jetons vendus » ; il reste dans l'historique local (étiquette « public · tout téléphone ») et dans le message à envoyer.
+- « Vérifier un jeton » reconnaît un jeton public (accepté par TurboBot, refusé par AfreeBot).
+- Un jeton personnel (lié au code appareil) se crée comme avant : choisissez « Personnel · 1 téléphone ».
+- Tests : format du jeton public (v4 et v5, appareil 0000), plafond de 30 jours à toute heure de la journée.
+
 ## Version 2.4.0 : AfreeBot + TurboBot dans un seul admin, « 0 jour + heures », remise à 0
 - **Deux produits, un admin, un serveur** : le choix « Produit » (AfreeBot / TurboBot) se fait en haut de « Nouveau jeton ».
   Le code appareil de TurboBot commence par `TB-` : le produit se règle tout seul quand on le colle. Un jeton AfreeBot ne marche pas

@@ -59,6 +59,8 @@ public class AdminActivity extends Activity {
     private static final String MIN_TURBO = "1.6.0";
     private static final String[] PRODUCT_NAME = {"AfreeBot", "TurboBot"};
     private static final String[] PRODUCT_KEY = {"afree", "turbo"};
+    /** Valeur « code appareil » d'un jeton public dans l'historique local. */
+    private static final String PUBLIC_DEV = "PUBLIC";
     private static final int[] PRODUCT_COLOR = {R.color.cyan, R.color.orange};
     private static final long DAY_MS = 86400000L;
     /** Premiere version d'AfreeBot qui n'accepte QUE les jetons de generation 2. */
@@ -112,6 +114,17 @@ public class AdminActivity extends Activity {
     private long lastUntil;       // > 0 : jeton a date limite
     private int lastUnits = LicenseCodec.UNITS_PER_DAY;
     private boolean lastBound;
+    private boolean lastPublic;
+
+    // ---- Jeton public (essai pour tout telephone, TurboBot seulement) ----
+    private boolean publicMode;
+    private int prodBeforePublic;
+    private boolean untilModeBefore;
+    private long untilBefore;
+    private final TextView[] typeChips = new TextView[2];
+    private View prodLabelV, prodRowV, modeLabelV, modeRowV, devLabelV, devHintV;
+    private LinearLayout quickRow, pubQuickRow;
+    private TextView pubInfo;
 
     // ---- Historique / verification / cle ----
     private LinearLayout historyBox;
@@ -141,6 +154,7 @@ public class AdminActivity extends Activity {
         setMode(false);
         setUnits(LicenseCodec.UNITS_PER_DAY);
         setProduct(histPrefs.getInt("product", 0) == 1 ? 1 : 0);
+        styleTypeChips();
         refreshHistory();
         refreshStats();
         refreshCloud();
@@ -665,7 +679,31 @@ public class AdminActivity extends Activity {
         LinearLayout k = card();
         k.addView(sectionTitle("Nouveau jeton", R.color.cyan));
 
-        k.addView(label("Produit"));
+        k.addView(label("Type de jeton"));
+        LinearLayout typeRow = new LinearLayout(this);
+        typeRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] typeNames = {"Personnel · 1 téléphone", "Public · essai"};
+        for (int i = 0; i < 2; i++) {
+            final boolean pub = i == 1;
+            TextView chip = chip(typeNames[i], 13);
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { setPublic(pub); }
+            });
+            LinearLayout.LayoutParams p = lp(0, WRAP, i == 0 ? 0 : 4, 0, i == 0 ? 4 : 0, 0);
+            p.weight = 1f;
+            typeRow.addView(chip, p);
+            typeChips[i] = chip;
+        }
+        k.addView(typeRow, new LinearLayout.LayoutParams(MATCH, WRAP));
+        pubInfo = text("JETON PUBLIC : il marche sur n'importe quel téléphone, sans code appareil, jusqu'à la date choisie (30 jours au maximum). "
+                + "Réservé à TurboBot " + MIN_TURBO + "+ : AfreeBot le refuse. Pour les essais clients ; pour une vente, utilisez un jeton personnel.",
+                12, R.color.amber, false);
+        pubInfo.setPadding(dp(2), dp(8), dp(2), 0);
+        pubInfo.setVisibility(View.GONE);
+        k.addView(pubInfo);
+
+        prodLabelV = label("Produit");
+        k.addView(prodLabelV);
         LinearLayout prodRow = new LinearLayout(this);
         prodRow.setOrientation(LinearLayout.HORIZONTAL);
         String[] prodSub = {"AFree · likes, commentaires", "TurboAbonnes · PR.SOCIAL"};
@@ -692,8 +730,10 @@ public class AdminActivity extends Activity {
             productTiles[i] = tile;
         }
         k.addView(prodRow, new LinearLayout.LayoutParams(MATCH, WRAP));
+        prodRowV = prodRow;
 
-        k.addView(label("Durée de la licence"));
+        modeLabelV = label("Durée de la licence");
+        k.addView(modeLabelV);
         LinearLayout modeRow = new LinearLayout(this);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
         String[] modeNames = {"Jours + heures", "Date limite"};
@@ -709,6 +749,7 @@ public class AdminActivity extends Activity {
             modeChips[i] = chip;
         }
         k.addView(modeRow, new LinearLayout.LayoutParams(MATCH, WRAP));
+        modeRowV = modeRow;
 
         // ---- mode 1 : duree a partir de l'activation ----
         durationBox = new LinearLayout(this);
@@ -803,6 +844,25 @@ public class AdminActivity extends Activity {
             quick.addView(chip, p);
         }
         dateBox.addView(quick, lp(MATCH, WRAP, 0, 8, 0, 0));
+        quickRow = quick;
+        pubQuickRow = new LinearLayout(this);
+        pubQuickRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] pn = {"Demain", "+3 j", "+7 j", "+15 j", "+30 j"};
+        final int[] po = {1, 3, 7, 15, 30};
+        for (int i = 0; i < 5; i++) {
+            final int off = po[i];
+            TextView chip = chip(pn[i], 12);
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    setUntil(TokenPlan.localEpochDay(System.currentTimeMillis(), TimeZone.getDefault()) + off);
+                }
+            });
+            LinearLayout.LayoutParams p = lp(0, WRAP, i == 0 ? 0 : 3, 0, i == 4 ? 0 : 3, 0);
+            p.weight = 1f;
+            pubQuickRow.addView(chip, p);
+        }
+        pubQuickRow.setVisibility(View.GONE);
+        dateBox.addView(pubQuickRow, lp(MATCH, WRAP, 0, 8, 0, 0));
         dateBox.addView(hint("Le jeton cesse de marcher après cette date, même si le client réinstalle l'application."));
         k.addView(dateBox);
 
@@ -844,7 +904,8 @@ public class AdminActivity extends Activity {
         etNote = field("ex. Rakoto — Mahajanga", false, false);
         k.addView(etNote);
 
-        k.addView(label("Code appareil du client (OBLIGATOIRE)"));
+        devLabelV = label("Code appareil du client (OBLIGATOIRE)");
+        k.addView(devLabelV);
         etDevice = field("ex. A1B2-C3D4 (affiché dans AfreeBot > Licence)", false, false);
         etDevice.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c2) { }
@@ -856,15 +917,16 @@ public class AdminActivity extends Activity {
             }
         });
         k.addView(etDevice);
-        k.addView(hint("Le jeton ne s'active que sur ce téléphone et dans ce produit : un autre téléphone, ou l'autre application, le refuse. "
-                + "Code TurboBot : « TB-A1B2-C3D4 »."));
+        devHintV = hint("Le jeton ne s'active que sur ce téléphone et dans ce produit : un autre téléphone, ou l'autre application, le refuse. "
+                + "Code TurboBot : « TB-A1B2-C3D4 ».");
+        k.addView(devHintV);
 
         btnGenerate = primaryButton("Générer le jeton", R.color.cyan, R.color.green, new View.OnClickListener() {
             @Override public void onClick(View v) { onGenerate(); }
         });
         k.addView(btnGenerate);
-        k.addView(hint("Fonctionne avec AfreeBot " + MIN_BOT + "+ et TurboBot " + MIN_TURBO + "+. Les anciens jetons (durée après activation, "
-                + "sans appareil) ne sont plus acceptés."));
+        k.addView(hint("Jeton personnel : AfreeBot " + MIN_BOT + "+ et TurboBot " + MIN_TURBO + "+. Jeton public : TurboBot " + MIN_TURBO
+                + "+ seulement, 30 jours au plus, non compté dans les jetons vendus. Les anciens jetons (durée après activation) ne sont plus acceptés."));
         return k;
     }
 
@@ -874,6 +936,49 @@ public class AdminActivity extends Activity {
         dateBox.setVisibility(until ? View.VISIBLE : View.GONE);
         for (int i = 0; i < 2; i++) styleChip(modeChips[i], (i == 1) == until, R.color.cyan);
         highlightChips();
+    }
+
+    /** Bascule « jeton personnel » / « jeton public (essai) » : le public n'a ni code appareil ni choix de produit. */
+    private void setPublic(boolean pub) {
+        if (pub == publicMode) { styleTypeChips(); return; }
+        if (pub) {
+            prodBeforePublic = product;
+            untilModeBefore = untilMode;
+            untilBefore = untilEpochDay;
+        }
+        publicMode = pub;
+        int vp = pub ? View.GONE : View.VISIBLE;
+        if (prodLabelV != null) prodLabelV.setVisibility(vp);
+        if (prodRowV != null) prodRowV.setVisibility(vp);
+        if (modeLabelV != null) modeLabelV.setVisibility(vp);
+        if (modeRowV != null) modeRowV.setVisibility(vp);
+        if (devLabelV != null) devLabelV.setVisibility(vp);
+        if (etDevice != null) etDevice.setVisibility(vp);
+        if (devHintV != null) devHintV.setVisibility(vp);
+        if (quickRow != null) quickRow.setVisibility(vp);
+        if (pubQuickRow != null) pubQuickRow.setVisibility(pub ? View.VISIBLE : View.GONE);
+        if (pubInfo != null) pubInfo.setVisibility(pub ? View.VISIBLE : View.GONE);
+        if (pub) {
+            setProduct(1);
+            setMode(true);
+            setUntil(TokenPlan.localEpochDay(System.currentTimeMillis(), TimeZone.getDefault()) + 7);
+        } else {
+            setProduct(prodBeforePublic);
+            setMode(untilModeBefore);
+            setUntil(untilBefore);
+        }
+        styleTypeChips();
+        updateGenerateLabel();
+    }
+
+    private void styleTypeChips() {
+        styleChip(typeChips[0], !publicMode, R.color.cyan);
+        styleChip(typeChips[1], publicMode, R.color.amber);
+    }
+
+    private void updateGenerateLabel() {
+        if (btnGenerate == null) return;
+        btnGenerate.setText(publicMode ? "Générer le jeton PUBLIC TurboBot" : "Générer le jeton " + PRODUCT_NAME[product]);
     }
 
     private void setUnits(int units) {
@@ -941,12 +1046,14 @@ public class AdminActivity extends Activity {
                 t.setElevation(0f);
             }
         }
-        if (btnGenerate != null) btnGenerate.setText("Générer le jeton " + PRODUCT_NAME[product]);
+        updateGenerateLabel();
         if (etDevice != null) {
             etDevice.setHint(product == 1 ? "ex. TB-A1B2-C3D4 (affiché dans TurboBot > Licence)"
                     : "ex. A1B2-C3D4 (affiché dans AfreeBot > Licence)");
         }
-        try { histPrefs.edit().putInt("product", product).apply(); } catch (Throwable ignored) { }
+        if (!publicMode) {
+            try { histPrefs.edit().putInt("product", product).apply(); } catch (Throwable ignored) { }
+        }
     }
 
     /** « 30 j », « 0 j 2 h », « 1 j 6 h ». */
@@ -1016,14 +1123,23 @@ public class AdminActivity extends Activity {
             }
         }));
         resultCard.addView(primaryButton("Envoyer (WhatsApp, SMS…)", R.color.green, R.color.cyan, new View.OnClickListener() {
-            @Override public void onClick(View v) { share(shareText(lastToken, lastProduct, lastDays, lastHours, lastUntil, lastUnits)); }
+            @Override public void onClick(View v) { share(shareText(lastToken, lastProduct, lastDays, lastHours, lastUntil, lastUnits, lastPublic)); }
         }));
         resultCard.setVisibility(View.GONE);
         return resultCard;
     }
 
-    private String shareText(String token, int prod, int days, int hours, long until, int units) {
+    private String shareText(String token, int prod, int days, int hours, long until, int units, boolean pub) {
         boolean hour = units < LicenseCodec.UNITS_PER_DAY;
+        if (pub) {
+            String e = hour ? fmtEnd(until, units) : fmtDay(until) + " inclus";
+            return "Votre jeton d'essai TurboBot (valable jusqu'au " + e + ") :\n\n" + token + "\n\n"
+                    + "1. Mettez TurboBot à jour (version " + MIN_TURBO + " ou plus récente)\n"
+                    + "2. Ouvrez TurboBot, dans « Licence » collez le jeton\n"
+                    + "3. Touchez « Activer le jeton » (Internet nécessaire)\n\n"
+                    + "Ce jeton d'essai marche sur tout téléphone et ne marche plus du tout après le " + fmtEnd(until, units)
+                    + ", même si vous réinstallez l'application.";
+        }
         String name = PRODUCT_NAME[prod == 1 ? 1 : 0];
         String minV = prod == 1 ? MIN_TURBO : (hour ? MIN_BOT_HOUR : MIN_BOT);
         String end = hour ? fmtEnd(until, units) : fmtDay(until) + " inclus";
@@ -1044,6 +1160,10 @@ public class AdminActivity extends Activity {
                     .setMessage(keyMismatchText())
                     .setPositiveButton("OK", null)
                     .show();
+            return;
+        }
+        if (publicMode) {
+            onGeneratePublic();
             return;
         }
         // 1) date de fin (toujours une date absolue) : jours + heures, ou date limite
@@ -1106,6 +1226,7 @@ public class AdminActivity extends Activity {
             lastUntil = until;
             lastUnits = units;
             lastBound = true;
+            lastPublic = false;
             String note = etNote.getText().toString().trim();
             addHistory(token, days, hours, until, units, note, devCode, prod);
             tvSummary.setText(PRODUCT_NAME[prod] + " · " + durText(days, hours) + " · valable jusqu'au " + fmtEnd(until, units)
@@ -1132,6 +1253,66 @@ public class AdminActivity extends Activity {
             resultCard.setVisibility(View.VISIBLE);
             copy("Jeton " + PRODUCT_NAME[prod], token);
             toast("Jeton " + PRODUCT_NAME[prod] + " créé et copié");
+            refreshHistory();
+            refreshStats();
+        } catch (Exception e) {
+            toast("Échec : " + e.getMessage());
+        }
+    }
+
+    /** Jeton PUBLIC : date limite (30 j max), aucun code appareil, TurboBot seulement, jamais envoye au cloud. */
+    private void onGeneratePublic() {
+        final TokenPlan pl = TokenPlan.computePublic(untilEpochDay, endUnits, System.currentTimeMillis(), TimeZone.getDefault());
+        if (pl.err != null) {
+            toast(pl.err);
+            return;
+        }
+        final String note = etNote.getText().toString().trim();
+        new AlertDialog.Builder(this)
+                .setTitle("Créer un jeton PUBLIC ?")
+                .setMessage("Ce jeton marche sur N'IMPORTE QUEL téléphone, sans code appareil, jusqu'au " + fmtEnd(pl.until, pl.units)
+                        + (pl.units >= LicenseCodec.UNITS_PER_DAY ? " inclus" : "") + ".\n\n"
+                        + "• Quiconque le reçoit peut l'utiliser et le transmettre.\n"
+                        + "• TurboBot " + MIN_TURBO + "+ seulement (AfreeBot le refuse).\n"
+                        + "• Il n'est pas compté dans les jetons vendus.\n\n"
+                        + "Pour un client qui paie, créez plutôt un jeton personnel.")
+                .setPositiveButton("Créer", (d, w) -> doGeneratePublic(pl, note))
+                .setNegativeButton("Annuler", null)
+                .show();
+    }
+
+    private void doGeneratePublic(TokenPlan pl, String note) {
+        try {
+            byte[] id = new byte[8];
+            new SecureRandom().nextBytes(id);
+            byte[] none = new byte[4];                                   // 0000 = tout appareil
+            String token = pl.units >= LicenseCodec.UNITS_PER_DAY
+                    ? LicenseCodec.createUntil(keys.privateKey(), id, pl.until, none)
+                    : LicenseCodec.createUntilAt(keys.privateKey(), id, pl.until, pl.units, none);
+            LicenseCodec.Result chk = LicenseCodec.verify(keys.publicKey(), token);
+            boolean good = chk.code == LicenseCodec.OK && !chk.token.legacy && chk.token.absolute
+                    && chk.token.untilEpochDay == pl.until && chk.token.untilUnits == pl.units && !chk.token.isDeviceBound();
+            if (!good) {
+                toast("Erreur interne : jeton non valide, réessayez");
+                return;
+            }
+            lastToken = token;
+            lastDays = pl.days;
+            lastHours = pl.hours;
+            lastProduct = 1;
+            lastUntil = pl.until;
+            lastUnits = pl.units;
+            lastBound = false;
+            lastPublic = true;
+            addHistory(token, pl.days, pl.hours, pl.until, pl.units, note, PUBLIC_DEV, 1);
+            tvSummary.setText("TurboBot · jeton PUBLIC · valable jusqu'au " + fmtEnd(pl.until, pl.units)
+                    + (pl.units >= LicenseCodec.UNITS_PER_DAY ? " inclus" : "")
+                    + "\nmarche sur tout téléphone (pas de code appareil) · TurboBot " + MIN_TURBO + " ou plus requis"
+                    + "\nnon compté dans les jetons vendus");
+            tvToken.setText(token);
+            resultCard.setVisibility(View.VISIBLE);
+            copy("Jeton public TurboBot", token);
+            toast("Jeton public créé et copié");
             refreshHistory();
             refreshStats();
         } catch (Exception e) {
@@ -1580,7 +1761,8 @@ public class AdminActivity extends Activity {
         long today = 0L;
         try {
             JSONArray a = new JSONArray(histPrefs.getString("items", "[]"));
-            if (total < a.length()) total = a.length();      // historique d'avant le compteur
+            long sold = countSold(a);
+            if (total < sold) total = sold;                  // historique d'avant le compteur
             Calendar cal = Calendar.getInstance();
             cal.set(Calendar.HOUR_OF_DAY, 0);
             cal.set(Calendar.MINUTE, 0);
@@ -1590,6 +1772,7 @@ public class AdminActivity extends Activity {
             cal.set(Calendar.DAY_OF_MONTH, 1);
             long startMonth = cal.getTimeInMillis();
             for (int i = 0; i < a.length(); i++) {
+                if (a.getJSONObject(i).optBoolean("pub", false)) continue;
                 long ts = a.getJSONObject(i).optLong("ts", 0L);
                 if (ts >= startMonth) month++;
                 if (ts >= startDay) today++;
@@ -1672,12 +1855,27 @@ public class AdminActivity extends Activity {
             o.put("h", units);
             o.put("n", note);
             o.put("v", dev);
+            if (PUBLIC_DEV.equals(dev)) o.put("pub", true);
             o.put("ts", System.currentTimeMillis());
             out.put(o);
             for (int i = 0; i < old.length() && out.length() < HISTORY_MAX; i++) out.put(old.get(i));
-            long total = Math.max(histPrefs.getLong("count_total", 0L), old.length()) + 1;
+            if (PUBLIC_DEV.equals(dev)) {                                  // essai public : pas compte dans « vendus »
+                histPrefs.edit().putString("items", out.toString()).apply();
+                return;
+            }
+            long total = Math.max(histPrefs.getLong("count_total", 0L), countSold(old)) + 1;
             histPrefs.edit().putString("items", out.toString()).putLong("count_total", total).apply();
         } catch (Exception ignored) { }
+    }
+
+    /** Jetons personnels de l'historique (les essais publics ne sont pas des ventes). */
+    private static long countSold(JSONArray a) {
+        long n = 0;
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o != null && !o.optBoolean("pub", false)) n++;
+        }
+        return n;
     }
 
     private void removeHistory(String token) {
@@ -1747,7 +1945,8 @@ public class AdminActivity extends Activity {
                 tags.addView(tag(PRODUCT_NAME[prod], PRODUCT_COLOR[prod]));
                 tags.addView(tag(until > 0 ? durText(days, hours) + " → " + fmtEnd(until, units) : days + " j", until > 0 ? R.color.amber : R.color.cyan),
                         lp(WRAP, WRAP, 6, 0, 0, 0));
-                tags.addView(dev.isEmpty() ? tag("public · refusé", R.color.red) : tag("lié " + (prod == 1 ? "TB-" : "") + dev, R.color.pink),
+                if (PUBLIC_DEV.equals(dev)) tags.addView(tag("public · tout téléphone", R.color.amber), lp(WRAP, WRAP, 6, 0, 0, 0));
+                else tags.addView(dev.isEmpty() ? tag("public · refusé", R.color.red) : tag("lié " + (prod == 1 ? "TB-" : "") + dev, R.color.pink),
                         lp(WRAP, WRAP, 6, 0, 0, 0));
                 if (LicenseCodec.generationOf(token) != 2) {
                     tags.addView(tag("ancien format · refusé", R.color.red), lp(WRAP, WRAP, 6, 0, 0, 0));
@@ -1784,7 +1983,7 @@ public class AdminActivity extends Activity {
                                 copy("Jeton " + PRODUCT_NAME[prod], token);
                                 toast("Jeton copié");
                             } else if (which == 1) {
-                                share(shareText(token, prod, days, hours, until, units));
+                                share(shareText(token, prod, days, hours, until, units, PUBLIC_DEV.equals(dev)));
                             } else {
                                 removeHistory(token);
                                 refreshHistory();
@@ -1820,15 +2019,17 @@ public class AdminActivity extends Activity {
             LicenseCodec.Result r = LicenseCodec.verify(keys.publicKey(), t);
             if (r.code == LicenseCodec.OK) {
                 boolean ok = !r.token.legacy && r.token.absolute && r.token.isDeviceBound();
+                boolean pubTok = !r.token.legacy && r.token.absolute && !r.token.isDeviceBound();
                 msg = "Jeton AUTHENTIQUE (signé par votre clé).\n\n" + (r.token.absolute
                         ? "Valable jusqu'au " + fmtEnd(r.token.untilEpochDay, r.token.untilUnits)
                         + (r.token.untilUnits >= LicenseCodec.UNITS_PER_DAY ? " inclus" : " (heure limite)")
                         : "Durée : " + r.token.days + " jours après activation") + "\n"
                         + "Appareil : " + (r.token.isDeviceBound()
-                        ? "lié au code " + LicenseCodec.deviceCode(r.token.device) : "AUCUN (jeton public)") + "\n"
+                        ? "lié au code " + LicenseCodec.deviceCode(r.token.device) : "AUCUN (jeton public, tout téléphone)") + "\n"
                         + "Statut : " + (ok
                         ? "ACCEPTÉ par AfreeBot " + MIN_BOT + "+ et TurboBot " + MIN_TURBO + "+ (si le code appareil correspond)."
-                        : "REFUSÉ (ancien format ou sans appareil). Créez un nouveau jeton.") + "\n"
+                        : pubTok ? "PUBLIC : accepté par TurboBot " + MIN_TURBO + "+ (tout téléphone, si la fin est à 31 jours au plus), REFUSÉ par AfreeBot."
+                        : "REFUSÉ (ancien format). Créez un nouveau jeton.") + "\n"
                         + "Identifiant : " + r.token.idHex() + "\n\n"
                         + "Cette application ne peut pas savoir si le jeton a déjà été utilisé : "
                         + "c'est le téléphone du client qui s'en souvient.";
@@ -1853,7 +2054,8 @@ public class AdminActivity extends Activity {
                 "Après la date, le jeton est refusé, même si le client réinstalle l'application ou efface ses données.",
                 "Réinstaller ne redonne aucun jour : la date de fin est écrite dans le jeton, pas dans le téléphone.",
                 "Renouvellement : créez un nouveau jeton (même code appareil, date plus lointaine). Ressaisir un ancien jeton ne rallonge rien.",
-                "Plus de jeton public ni de « durée après activation » : AfreeBot " + MIN_BOT + " et plus refuse ces anciens formats.",
+                "Jeton public (essai) : sans code appareil, tout téléphone, 30 jours au plus, TurboBot " + MIN_TURBO + "+ seulement. AfreeBot le refuse. Non compté dans les jetons vendus.",
+                "L'ancienne « durée après activation » n'existe plus : AfreeBot " + MIN_BOT + " et plus refuse ce format.",
                 "Une licence déjà activée sur un téléphone continue jusqu'à sa date de fin.",
                 "Si le client change de téléphone (ou le réinitialise), son code appareil change : créez un nouveau jeton.",
                 "Deux produits, un seul admin : un jeton AfreeBot ne marche pas dans TurboBot et inversement (le code appareil TurboBot commence par TB-).",
