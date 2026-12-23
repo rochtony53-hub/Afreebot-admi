@@ -3,6 +3,12 @@
 Application Android **réservée à l'administrateur** : elle fabrique les **jetons de licence** d'AfreeBot.
 Elle ne fait rien d'autre. (Dépôt `Afreebot-admi`, à garder **privé**.)
 
+## Version 2.5.1 : nouveau logo (bouclier + clé), plus de robot
+- **Nouvelle icône** de l'application (écran d'accueil du téléphone) : un **bouclier dégradé bleu-violet avec une clé dorée**, sur fond bleu nuit. Elle remplace le robot. Icône adaptative (Android 8+), ronde, et monochrome (Android 13+ : bouclier + clé en un trait).
+- Le **logo de l'en-tête** de l'application utilise le même bouclier (fichier `app_logo.png`, l'ancien `robot_logo.png` est supprimé). Sources : `branding/icon.svg` et `branding/icon-512.png` (l'ancien `robot.svg` est supprimé).
+- Logo dessiné pour ce projet (aucune marque existante reproduite).
+- Aucun changement des jetons, du serveur (`cloud/worker.js`, D1) ni de la clé de signature. Non testé sur un vrai téléphone.
+
 ## Version 2.5.0 : jeton PUBLIC (essai) pour tout téléphone, TurboBot
 - Dans « Nouveau jeton », choisissez **Public · essai** : un jeton **sans code appareil**, valable sur **n'importe quel téléphone** jusqu'à une date limite
   (raccourcis Demain, +3 j, +7 j, +15 j, +30 j, sélecteur de date, heure limite facultative). **30 jours au maximum.**

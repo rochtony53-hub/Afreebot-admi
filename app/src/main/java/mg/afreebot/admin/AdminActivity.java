@@ -618,9 +618,9 @@ public class AdminActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setClipChildren(false);
         ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.robot_logo);
+        logo.setImageResource(R.drawable.app_logo);
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        logo.setContentDescription("Robot AfreeBot et TurboBot");
+        logo.setContentDescription("Logo AfreeBot Admin");
         row.addView(logo, new LinearLayout.LayoutParams(dp(72), dp(72)));
 
         LinearLayout col = new LinearLayout(this);
