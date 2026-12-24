@@ -67,6 +67,8 @@ public class AdminActivity extends Activity {
     private static final String MIN_BOT = "1.9.19";
     /** Premiere version d'AfreeBot qui comprend l'HEURE limite d'un jeton. */
     private static final String MIN_BOT_HOUR = "1.9.22";
+    /** Premiere version d'AfreeBot qui accepte les jetons PUBLICS (sans code appareil, 31 jours au plus). */
+    private static final String MIN_BOT_PUBLIC = "1.10.17";
 
     private static final Typeface GX = Typeface.create("sans-serif-condensed", Typeface.NORMAL);
     private static final Typeface GX_BOLD = Typeface.create("sans-serif-condensed", Typeface.BOLD);
@@ -116,7 +118,7 @@ public class AdminActivity extends Activity {
     private boolean lastBound;
     private boolean lastPublic;
 
-    // ---- Jeton public (essai pour tout telephone, TurboBot seulement) ----
+    // ---- Jeton public (essai pour tout telephone, AfreeBot 1.10.17+ et TurboBot) ----
     private boolean publicMode;
     private int prodBeforePublic;
     private boolean untilModeBefore;
@@ -696,7 +698,7 @@ public class AdminActivity extends Activity {
         }
         k.addView(typeRow, new LinearLayout.LayoutParams(MATCH, WRAP));
         pubInfo = text("JETON PUBLIC : il marche sur n'importe quel téléphone, sans code appareil, jusqu'à la date choisie (30 jours au maximum). "
-                + "Réservé à TurboBot " + MIN_TURBO + "+ : AfreeBot le refuse. Pour les essais clients ; pour une vente, utilisez un jeton personnel.",
+                + "Choisissez le produit : AfreeBot " + MIN_BOT_PUBLIC + "+ ou TurboBot " + MIN_TURBO + "+. Pour les essais clients ; pour une vente, utilisez un jeton personnel.",
                 12, R.color.amber, false);
         pubInfo.setPadding(dp(2), dp(8), dp(2), 0);
         pubInfo.setVisibility(View.GONE);
@@ -925,8 +927,8 @@ public class AdminActivity extends Activity {
             @Override public void onClick(View v) { onGenerate(); }
         });
         k.addView(btnGenerate);
-        k.addView(hint("Jeton personnel : AfreeBot " + MIN_BOT + "+ et TurboBot " + MIN_TURBO + "+. Jeton public : TurboBot " + MIN_TURBO
-                + "+ seulement, 30 jours au plus, non compté dans les jetons vendus. Les anciens jetons (durée après activation) ne sont plus acceptés."));
+        k.addView(hint("Jeton personnel : AfreeBot " + MIN_BOT + "+ et TurboBot " + MIN_TURBO + "+. Jeton public : AfreeBot " + MIN_BOT_PUBLIC + "+ ou TurboBot " + MIN_TURBO
+                + "+, 30 jours au plus, non compté dans les jetons vendus. Les anciens jetons (durée après activation) ne sont plus acceptés."));
         return k;
     }
 
@@ -948,8 +950,7 @@ public class AdminActivity extends Activity {
         }
         publicMode = pub;
         int vp = pub ? View.GONE : View.VISIBLE;
-        if (prodLabelV != null) prodLabelV.setVisibility(vp);
-        if (prodRowV != null) prodRowV.setVisibility(vp);
+        // le choix du produit (AfreeBot / TurboBot) reste visible : le jeton public existe pour les deux
         if (modeLabelV != null) modeLabelV.setVisibility(vp);
         if (modeRowV != null) modeRowV.setVisibility(vp);
         if (devLabelV != null) devLabelV.setVisibility(vp);
@@ -959,11 +960,9 @@ public class AdminActivity extends Activity {
         if (pubQuickRow != null) pubQuickRow.setVisibility(pub ? View.VISIBLE : View.GONE);
         if (pubInfo != null) pubInfo.setVisibility(pub ? View.VISIBLE : View.GONE);
         if (pub) {
-            setProduct(1);
             setMode(true);
             setUntil(TokenPlan.localEpochDay(System.currentTimeMillis(), TimeZone.getDefault()) + 7);
         } else {
-            setProduct(prodBeforePublic);
             setMode(untilModeBefore);
             setUntil(untilBefore);
         }
@@ -978,7 +977,7 @@ public class AdminActivity extends Activity {
 
     private void updateGenerateLabel() {
         if (btnGenerate == null) return;
-        btnGenerate.setText(publicMode ? "Générer le jeton PUBLIC TurboBot" : "Générer le jeton " + PRODUCT_NAME[product]);
+        btnGenerate.setText(publicMode ? "Générer le jeton PUBLIC " + PRODUCT_NAME[product] : "Générer le jeton " + PRODUCT_NAME[product]);
     }
 
     private void setUnits(int units) {
@@ -1133,9 +1132,11 @@ public class AdminActivity extends Activity {
         boolean hour = units < LicenseCodec.UNITS_PER_DAY;
         if (pub) {
             String e = hour ? fmtEnd(until, units) : fmtDay(until) + " inclus";
-            return "Votre jeton d'essai TurboBot (valable jusqu'au " + e + ") :\n\n" + token + "\n\n"
-                    + "1. Mettez TurboBot à jour (version " + MIN_TURBO + " ou plus récente)\n"
-                    + "2. Ouvrez TurboBot, dans « Licence » collez le jeton\n"
+            String pn = PRODUCT_NAME[prod == 1 ? 1 : 0];
+            String pv = prod == 1 ? MIN_TURBO : MIN_BOT_PUBLIC;
+            return "Votre jeton d'essai " + pn + " (valable jusqu'au " + e + ") :\n\n" + token + "\n\n"
+                    + "1. Mettez " + pn + " à jour (version " + pv + " ou plus récente)\n"
+                    + "2. Ouvrez " + pn + ", dans « Licence » collez le jeton\n"
                     + "3. Touchez « Activer le jeton » (Internet nécessaire)\n\n"
                     + "Ce jeton d'essai marche sur tout téléphone et ne marche plus du tout après le " + fmtEnd(until, units)
                     + ", même si vous réinstallez l'application.";
@@ -1260,7 +1261,7 @@ public class AdminActivity extends Activity {
         }
     }
 
-    /** Jeton PUBLIC : date limite (30 j max), aucun code appareil, TurboBot seulement, jamais envoye au cloud. */
+    /** Jeton PUBLIC : date limite (30 j max), aucun code appareil, jamais envoye au cloud. */
     private void onGeneratePublic() {
         final TokenPlan pl = TokenPlan.computePublic(untilEpochDay, endUnits, System.currentTimeMillis(), TimeZone.getDefault());
         if (pl.err != null) {
@@ -1273,7 +1274,7 @@ public class AdminActivity extends Activity {
                 .setMessage("Ce jeton marche sur N'IMPORTE QUEL téléphone, sans code appareil, jusqu'au " + fmtEnd(pl.until, pl.units)
                         + (pl.units >= LicenseCodec.UNITS_PER_DAY ? " inclus" : "") + ".\n\n"
                         + "• Quiconque le reçoit peut l'utiliser et le transmettre.\n"
-                        + "• TurboBot " + MIN_TURBO + "+ seulement (AfreeBot le refuse).\n"
+                        + "• " + PRODUCT_NAME[product] + " " + (product == 1 ? MIN_TURBO : MIN_BOT_PUBLIC) + "+ seulement.\n"
                         + "• Il n'est pas compté dans les jetons vendus.\n\n"
                         + "Pour un client qui paie, créez plutôt un jeton personnel.")
                 .setPositiveButton("Créer", (d, w) -> doGeneratePublic(pl, note))
@@ -1299,19 +1300,19 @@ public class AdminActivity extends Activity {
             lastToken = token;
             lastDays = pl.days;
             lastHours = pl.hours;
-            lastProduct = 1;
+            lastProduct = product;
             lastUntil = pl.until;
             lastUnits = pl.units;
             lastBound = false;
             lastPublic = true;
-            addHistory(token, pl.days, pl.hours, pl.until, pl.units, note, PUBLIC_DEV, 1);
-            tvSummary.setText("TurboBot · jeton PUBLIC · valable jusqu'au " + fmtEnd(pl.until, pl.units)
+            addHistory(token, pl.days, pl.hours, pl.until, pl.units, note, PUBLIC_DEV, product);
+            tvSummary.setText(PRODUCT_NAME[product] + " · jeton PUBLIC · valable jusqu'au " + fmtEnd(pl.until, pl.units)
                     + (pl.units >= LicenseCodec.UNITS_PER_DAY ? " inclus" : "")
-                    + "\nmarche sur tout téléphone (pas de code appareil) · TurboBot " + MIN_TURBO + " ou plus requis"
+                    + "\nmarche sur tout téléphone (pas de code appareil) · " + PRODUCT_NAME[product] + " " + (product == 1 ? MIN_TURBO : MIN_BOT_PUBLIC) + " ou plus requis"
                     + "\nnon compté dans les jetons vendus");
             tvToken.setText(token);
             resultCard.setVisibility(View.VISIBLE);
-            copy("Jeton public TurboBot", token);
+            copy("Jeton public " + PRODUCT_NAME[product], token);
             toast("Jeton public créé et copié");
             refreshHistory();
             refreshStats();
@@ -2028,7 +2029,7 @@ public class AdminActivity extends Activity {
                         ? "lié au code " + LicenseCodec.deviceCode(r.token.device) : "AUCUN (jeton public, tout téléphone)") + "\n"
                         + "Statut : " + (ok
                         ? "ACCEPTÉ par AfreeBot " + MIN_BOT + "+ et TurboBot " + MIN_TURBO + "+ (si le code appareil correspond)."
-                        : pubTok ? "PUBLIC : accepté par TurboBot " + MIN_TURBO + "+ (tout téléphone, si la fin est à 31 jours au plus), REFUSÉ par AfreeBot."
+                        : pubTok ? "PUBLIC : accepté par AfreeBot " + MIN_BOT_PUBLIC + "+ et TurboBot " + MIN_TURBO + "+ (tout téléphone, si la fin est à 31 jours au plus) ; les versions d'AfreeBot plus anciennes le refusent."
                         : "REFUSÉ (ancien format). Créez un nouveau jeton.") + "\n"
                         + "Identifiant : " + r.token.idHex() + "\n\n"
                         + "Cette application ne peut pas savoir si le jeton a déjà été utilisé : "
@@ -2054,7 +2055,7 @@ public class AdminActivity extends Activity {
                 "Après la date, le jeton est refusé, même si le client réinstalle l'application ou efface ses données.",
                 "Réinstaller ne redonne aucun jour : la date de fin est écrite dans le jeton, pas dans le téléphone.",
                 "Renouvellement : créez un nouveau jeton (même code appareil, date plus lointaine). Ressaisir un ancien jeton ne rallonge rien.",
-                "Jeton public (essai) : sans code appareil, tout téléphone, 30 jours au plus, TurboBot " + MIN_TURBO + "+ seulement. AfreeBot le refuse. Non compté dans les jetons vendus.",
+                "Jeton public (essai) : sans code appareil, tout téléphone, 30 jours au plus, AfreeBot " + MIN_BOT_PUBLIC + "+ ou TurboBot " + MIN_TURBO + "+. Non compté dans les jetons vendus.",
                 "L'ancienne « durée après activation » n'existe plus : AfreeBot " + MIN_BOT + " et plus refuse ce format.",
                 "Une licence déjà activée sur un téléphone continue jusqu'à sa date de fin.",
                 "Si le client change de téléphone (ou le réinitialise), son code appareil change : créez un nouveau jeton.",
