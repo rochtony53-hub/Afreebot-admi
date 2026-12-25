@@ -579,7 +579,7 @@ public class AdminActivity extends Activity {
     private static String alias(String name) {
         if (name == null) return "";
         String n = name.trim().toLowerCase(Locale.ROOT);
-        if (n.equals("rabe")) return "Jumjoy";
+        if (n.equals("rabe")) return "Hotafa";
         if (n.equals("rasoa")) return "Tsy Kivy R";
         return name;
     }

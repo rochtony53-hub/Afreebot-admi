@@ -3,6 +3,9 @@
 Application Android **réservée à l'administrateur** : elle fabrique les **jetons de licence** d'AfreeBot.
 Elle ne fait rien d'autre. (Dépôt `Afreebot-admi`, à garder **privé**.)
 
+## Version 2.5.3 : nom affiché « Hotafa »
+- Le nom affiché de l'admin technique `rabe` passe de « Jumjoy » à **« Hotafa »** (application seulement ; le serveur garde `rabe`). Rien d'autre ne change : clé de signature, jetons, `cloud/` identiques.
+
 ## Version 2.5.2 : jeton PUBLIC aussi pour AfreeBot
 - En mode **Public · essai**, le choix **Produit** reste visible : **AfreeBot** (1.10.17 ou plus récent) ou **TurboBot** (1.6.0+). Le jeton public AfreeBot est un jeton sans code appareil, 30 jours au maximum, comme celui de TurboBot.
 - Message à envoyer, fenêtre de confirmation, résumé, historique et « Vérifier un jeton » nomment le bon produit. Les versions d'AfreeBot avant 1.10.17 refusent toujours un jeton public.
