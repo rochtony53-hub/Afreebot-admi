@@ -56,6 +56,14 @@ public class UpdatePublisherTest {
             UpdateLogic.Manifest mm = UpdatePublisher.build(k.getPrivate(), p[0], rr, "", "2027-01-02");
             check("produit " + p[0], UpdateLogic.verify(k.getPublic(), mm) && UpdateLogic.urlOk(mm.url, p[1]));
         }
+        check("fichier manifeste win10/win7", UpdatePublisher.manifestFile("turbopr-pc").equals("update.json")
+                && UpdatePublisher.manifestFile("turbopr-pc-win7").equals("update-win7.json") && UpdatePublisher.manifestFile("afreebot").equals("update.json"));
+        check("fichier release win10/win7", UpdatePublisher.releaseAsset("turbopr-pc").equals("release.json")
+                && UpdatePublisher.releaseAsset("turbopr-pc-win7").equals("release-win7.json"));
+        check("win7 et win10 meme depot", UpdatePublisher.repoOf("turbopr-pc").equals(UpdatePublisher.repoOf("turbopr-pc-win7")));
+        UpdatePublisher.Rel pc = UpdatePublisher.parseRelease(rel("turbopr-pc-win7", 6000, "0.6.0", "TurboPR-PC-Win7-Setup-0.6.0.exe", sha, 70000000), "v0.6.0", "turbopr-pc-win7");
+        check("release win7 lue", pc != null);
+        check("release win7 refusee pour win10", UpdatePublisher.parseRelease(rel("turbopr-pc-win7", 6000, "0.6.0", "a.exe", sha, 10), "v0.6.0", "turbopr-pc") == null);
         boolean threw = false;
         try { UpdatePublisher.build(k.getPrivate(), "inconnu", r, "", ""); } catch (Exception e) { threw = true; }
         check("produit inconnu refuse", threw);
@@ -65,6 +73,8 @@ public class UpdatePublisherTest {
         // fichiers pour le test croise (verifie ensuite par le code AfreeBot)
         if (args.length > 0) {
             try (FileWriter w = new FileWriter(args[0] + "/update.json")) { w.write(json); }
+            UpdateLogic.Manifest pcm = UpdatePublisher.build(k.getPrivate(), "turbopr-pc-win7", pc, "Nouveaut\u00e9s PC", "2027-01-02");
+            try (FileWriter w = new FileWriter(args[0] + "/update-pc.json")) { w.write(UpdatePublisher.toJson(pcm)); }
             try (FileWriter w = new FileWriter(args[0] + "/pub.b64")) { w.write(Base64.getEncoder().encodeToString(k.getPublic().getEncoded())); }
         }
         System.out.println("UpdatePublisher : " + ok + " OK / " + ko + " echec(s)");

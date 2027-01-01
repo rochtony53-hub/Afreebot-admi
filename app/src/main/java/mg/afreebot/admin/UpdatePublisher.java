@@ -17,10 +17,21 @@ final class UpdatePublisher {
     static final String[][] PRODUCTS = {
             {"afreebot", "Afree-bot", "AfreeBot (Android)"},
             {"turbobot", "Turbobot", "TurboBot (Android)"},
-            {"turbopr-pc", "TurboPR-PC", "TurboPR PC (Windows)"},
+            {"turbopr-pc", "TurboPR-PC", "TurboPR PC (Windows 10/11)"},
+            {"turbopr-pc-win7", "TurboPR-PC", "TurboPR PC Win7 (Windows 7/8)"},
             {"admin-android", "Afreebot-admi", "Admin (Android)"},
             {"admin-pc", "Afreebot-admin-pc", "Admin PC (Windows)"},
     };
+
+    /** Fichier manifeste a la racine du depot (un depot peut servir deux produits : Windows 10/11 et Windows 7). */
+    static String manifestFile(String product) {
+        return "turbopr-pc-win7".equals(product) ? "update-win7.json" : "update.json";
+    }
+
+    /** Fichier joint a la release par le workflow pour ce produit. */
+    static String releaseAsset(String product) {
+        return "turbopr-pc-win7".equals(product) ? "release-win7.json" : "release.json";
+    }
 
     static String repoOf(String product) {
         for (String[] p : PRODUCTS) if (p[0].equals(product)) return p[1];

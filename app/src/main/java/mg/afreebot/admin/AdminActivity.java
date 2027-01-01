@@ -1341,6 +1341,7 @@ public class AdminActivity extends Activity {
 
     private String pubProductId() { return UpdatePublisher.PRODUCTS[pubProduct][0]; }
     private String pubRepo() { return UpdatePublisher.PRODUCTS[pubProduct][1]; }
+    private String pubFile() { return UpdatePublisher.manifestFile(pubProductId()); }
 
     private void pubSay(final String msg, final int colorRes) {
         runOnUiThread(new Runnable() {
@@ -1445,12 +1446,12 @@ public class AdminActivity extends Activity {
         if (pubBusy) return;
         pubBusy = true;
         pubSay("Lecture des versions sur GitHub…", R.color.muted);
-        final String product = pubProductId(), repo = pubRepo();
+        final String product = pubProductId(), repo = pubRepo(), file = pubFile();
         new Thread(new Runnable() {
             @Override public void run() {
                 try {
                     GitHubApi api = new GitHubApi(token);
-                    java.util.List<GitHubApi.Release> rels = api.listReleases(repo);
+                    java.util.List<GitHubApi.Release> rels = api.listReleases(repo, UpdatePublisher.releaseAsset(product));
                     final java.util.List<UpdatePublisher.Rel> found = new java.util.ArrayList<>();
                     for (GitHubApi.Release r : rels) {
                         if (found.size() >= 6) break;
@@ -1461,7 +1462,7 @@ public class AdminActivity extends Activity {
                     }
                     String cur = "aucune";
                     int curCode = 0;
-                    GitHubApi.Remote rem = api.getUpdateFile(repo);
+                    GitHubApi.Remote rem = api.getUpdateFile(repo, file);
                     if (rem != null) {
                         UpdateLogic.Manifest m = UpdateLogic.parse(rem.content);
                         if (m != null) { cur = m.versionName + " (code " + m.versionCode + ")"; curCode = m.versionCode; }
@@ -1492,7 +1493,7 @@ public class AdminActivity extends Activity {
         pubSay("Publié actuellement : " + current, R.color.muted);
         if (pubReleases.isEmpty()) {
             pubSelected = null;
-            pubSelTxt.setText("Aucune release avec release.json pour ce produit (poussez une version d'abord).");
+            pubSelTxt.setText("Aucune release avec " + UpdatePublisher.releaseAsset(pubProductId()) + " pour ce produit (poussez une version d'abord).");
             pubSelTxt.setTextColor(c(R.color.amber));
             return;
         }
@@ -1533,7 +1534,7 @@ public class AdminActivity extends Activity {
         if (token.isEmpty()) { toast("Jeton GitHub absent"); return; }
         pubBusy = true;
         pubSay("Signature et publication…", R.color.muted);
-        final String product = pubProductId(), repo = pubRepo();
+        final String product = pubProductId(), repo = pubRepo(), file = pubFile();
         new Thread(new Runnable() {
             @Override public void run() {
                 try {
@@ -1542,10 +1543,10 @@ public class AdminActivity extends Activity {
                     UpdateLogic.Manifest m = UpdatePublisher.build(keys.privateKey(), product, rel, notes, f.format(new Date()));
                     String json = UpdatePublisher.toJson(m);
                     GitHubApi api = new GitHubApi(token);
-                    GitHubApi.Remote rem = api.getUpdateFile(repo);
-                    api.putUpdateFile(repo, json, "Publier la mise à jour " + rel.versionName + " (" + product + ")", rem == null ? "" : rem.sha);
+                    GitHubApi.Remote rem = api.getUpdateFile(repo, file);
+                    api.putUpdateFile(repo, file, json, "Publier la mise à jour " + rel.versionName + " (" + product + ")", rem == null ? "" : rem.sha);
                     // controle : relire et verifier la signature avec la cle publique de ce telephone
-                    GitHubApi.Remote back = api.getUpdateFile(repo);
+                    GitHubApi.Remote back = api.getUpdateFile(repo, file);
                     UpdateLogic.Manifest chk = back == null ? null : UpdateLogic.parse(back.content);
                     boolean good = chk != null && chk.versionCode == rel.versionCode && UpdateLogic.verify(keys.publicKey(), chk);
                     pubSay(good ? "✓ Publié : " + rel.versionName + " (" + product + "). Les applications le verront d'ici quelques minutes."
@@ -1565,7 +1566,7 @@ public class AdminActivity extends Activity {
         if (pubBusy) return;
         new AlertDialog.Builder(this)
                 .setTitle("Retirer la mise à jour ?")
-                .setMessage("Supprime update.json du dépôt " + pubRepo() + " : plus aucune mise à jour ne sera proposée (les versions déjà installées ne changent pas).")
+                .setMessage("Supprime " + pubFile() + " du dépôt " + pubRepo() + " : plus aucune mise à jour ne sera proposée (les versions déjà installées ne changent pas).")
                 .setPositiveButton("Retirer", new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int w) { doUnpublish(); }
                 })
@@ -1578,14 +1579,14 @@ public class AdminActivity extends Activity {
         if (token.isEmpty()) { toast("Jeton GitHub absent"); return; }
         pubBusy = true;
         pubSay("Retrait…", R.color.muted);
-        final String repo = pubRepo();
+        final String repo = pubRepo(), file = pubFile();
         new Thread(new Runnable() {
             @Override public void run() {
                 try {
                     GitHubApi api = new GitHubApi(token);
-                    GitHubApi.Remote rem = api.getUpdateFile(repo);
+                    GitHubApi.Remote rem = api.getUpdateFile(repo, file);
                     if (rem == null) { pubSay("Rien à retirer : aucune mise à jour publiée.", R.color.muted); return; }
-                    api.deleteUpdateFile(repo, "Retirer la mise à jour", rem.sha);
+                    api.deleteUpdateFile(repo, file, "Retirer la mise à jour", rem.sha);
                     pubSay("✓ Mise à jour retirée.", R.color.green);
                 } catch (GitHubApi.Failure e) {
                     pubSay("✗ " + e.getMessage(), R.color.red);

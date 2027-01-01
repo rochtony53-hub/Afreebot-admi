@@ -3,6 +3,11 @@
 Application Android **réservée à l'administrateur** : elle fabrique les **jetons de licence** d'AfreeBot.
 Elle ne fait rien d'autre. (Dépôt `Afreebot-admi`, à garder **privé**.)
 
+## Version 2.6.1 : produit « TurboPR PC Win7 »
+
+- Nouveau produit dans **Publier une mise à jour** : **TurboPR PC Win7 (Windows 7/8)**, à côté de **TurboPR PC (Windows 10/11)** (même dépôt `TurboPR-PC`, deux manifestes : `update.json` et `update-win7.json`, deux fichiers de release : `release.json` et `release-win7.json`).
+- Aucun autre changement ; `cloud/` inchangé.
+
 ## Version 2.6.0 : PUBLIER les mises à jour en ligne
 
 - RÉGLAGES → **Publier une mise à jour** : jeton GitHub (chiffré par le Keystore Android), choix du produit (AfreeBot, TurboBot, TurboPR PC, Admin, Admin PC), **Charger les versions** (releases GitHub), notes, **PUBLIER**.

@@ -21,7 +21,6 @@ import java.util.List;
  */
 final class GitHubApi {
     static final String BRANCH = "main";
-    static final String FILE = "update.json";
 
     static final class Failure extends Exception {
         final int status;
@@ -96,7 +95,7 @@ final class GitHubApi {
     }
 
     /** Releases recentes du depot (les plus recentes d'abord). */
-    List<Release> listReleases(String repo) throws Failure {
+    List<Release> listReleases(String repo, String assetName) throws Failure {
         String t = call("GET", "https://api.github.com/repos/" + UpdateLogic.OWNER + "/" + repo + "/releases?per_page=12", null);
         List<Release> out = new ArrayList<>();
         try {
@@ -111,7 +110,7 @@ final class GitHubApi {
                 if (as != null) {
                     for (int j = 0; j < as.length(); j++) {
                         JSONObject x = as.getJSONObject(j);
-                        if ("release.json".equals(x.optString("name"))) r.releaseJsonUrl = x.optString("browser_download_url", "");
+                        if (assetName.equals(x.optString("name"))) r.releaseJsonUrl = x.optString("browser_download_url", "");
                     }
                 }
                 if (!r.tag.isEmpty() && !r.releaseJsonUrl.isEmpty()) out.add(r);
@@ -169,9 +168,9 @@ final class GitHubApi {
     }
 
     /** update.json actuellement publie, ou null s'il n'y en a pas. */
-    Remote getUpdateFile(String repo) throws Failure {
+    Remote getUpdateFile(String repo, String file) throws Failure {
         try {
-            String t = call("GET", contentsUrl(repo) + "?ref=" + BRANCH, null);
+            String t = call("GET", contentsUrl(repo, file) + "?ref=" + BRANCH, null);
             JSONObject o = new JSONObject(t);
             Remote r = new Remote();
             r.sha = o.optString("sha", "");
@@ -189,32 +188,32 @@ final class GitHubApi {
         }
     }
 
-    void putUpdateFile(String repo, String content, String message, String shaOrEmpty) throws Failure {
+    void putUpdateFile(String repo, String file, String content, String message, String shaOrEmpty) throws Failure {
         try {
             JSONObject b = new JSONObject();
             b.put("message", message);
             b.put("branch", BRANCH);
             b.put("content", Base64.encodeToString(content.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP));
             if (!shaOrEmpty.isEmpty()) b.put("sha", shaOrEmpty);
-            call("PUT", contentsUrl(repo), b.toString());
+            call("PUT", contentsUrl(repo, file), b.toString());
         } catch (org.json.JSONException e) {
             throw new Failure(0, "Requête invalide.");
         }
     }
 
-    void deleteUpdateFile(String repo, String message, String sha) throws Failure {
+    void deleteUpdateFile(String repo, String file, String message, String sha) throws Failure {
         try {
             JSONObject b = new JSONObject();
             b.put("message", message);
             b.put("branch", BRANCH);
             b.put("sha", sha);
-            call("DELETE", contentsUrl(repo), b.toString());
+            call("DELETE", contentsUrl(repo, file), b.toString());
         } catch (org.json.JSONException e) {
             throw new Failure(0, "Requête invalide.");
         }
     }
 
-    private static String contentsUrl(String repo) {
-        return "https://api.github.com/repos/" + UpdateLogic.OWNER + "/" + repo + "/contents/" + FILE;
+    private static String contentsUrl(String repo, String file) {
+        return "https://api.github.com/repos/" + UpdateLogic.OWNER + "/" + repo + "/contents/" + file;
     }
 }
