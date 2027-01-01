@@ -3,6 +3,16 @@
 Application Android **réservée à l'administrateur** : elle fabrique les **jetons de licence** d'AfreeBot.
 Elle ne fait rien d'autre. (Dépôt `Afreebot-admi`, à garder **privé**.)
 
+## Version 2.6.0 : PUBLIER les mises à jour en ligne
+
+- RÉGLAGES → **Publier une mise à jour** : jeton GitHub (chiffré par le Keystore Android), choix du produit (AfreeBot, TurboBot, TurboPR PC, Admin, Admin PC), **Charger les versions** (releases GitHub), notes, **PUBLIER**.
+- Publier = écrire `update.json` **signé** (votre clé) à la racine du dépôt du produit ; les applications le vérifient avec la clé publique intégrée, puis proposent la mise à jour.
+- **Retirer la mise à jour publiée** supprime `update.json`.
+- Carte **Mise à jour de l'Admin** : l'Admin se met à jour lui-même (vérifié avec sa propre clé).
+- Le workflow crée une release GitHub `v<versionName>` (APK + release.json) ; changer `versionCode`/`versionName` à chaque version.
+- Jeton GitHub : « fine-grained », dépôts concernés, droit **Contents : Read and write**. Jamais envoyé ailleurs que api.github.com.
+- `cloud/` inchangé.
+
 ## Version 2.5.3 : nom affiché « Hotafa »
 - Le nom affiché de l'admin technique `rabe` passe de « Jumjoy » à **« Hotafa »** (application seulement ; le serveur garde `rabe`). Rien d'autre ne change : clé de signature, jetons, `cloud/` identiques.
 

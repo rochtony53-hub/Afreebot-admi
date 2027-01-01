@@ -3,10 +3,12 @@ name: Build Admin APK
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'update.json'
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: build-${{ github.ref }}
@@ -58,6 +60,26 @@ jobs:
           BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)
           "$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs "$APK" || { echo "::error::Signature APK invalide"; exit 1; }
           cp "$APK" AfreeBotAdmin.apk
+
+      - name: Release GitHub (source de la mise à jour en ligne)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          VN=$(grep -m1 "versionName" app/build.gradle | sed -E "s/.*[\"']([^\"']+)[\"'].*/\1/")
+          VC=$(grep -m1 "versionCode" app/build.gradle | sed 's/[^0-9]//g')
+          TAG="v$VN"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG déjà publiée : conservée telle quelle (changez versionCode/versionName pour une nouvelle version)."
+            exit 0
+          fi
+          FILE="AfreeBotAdmin-$VN.apk"
+          cp AfreeBotAdmin.apk "$FILE"
+          SHA=$(sha256sum "$FILE" | cut -d' ' -f1)
+          SIZE=$(stat -c%s "$FILE")
+          printf '{"product":"admin-android","repo":"Afreebot-admi","versionCode":%s,"versionName":"%s","file":"%s","sha256":"%s","size":%s}\n' "$VC" "$VN" "$FILE" "$SHA" "$SIZE" > release.json
+          cat release.json
+          gh release create "$TAG" "$FILE" release.json --prerelease --title "Admin $VN" --notes "Build automatique $VN"
 
       - name: Upload APK
         uses: actions/upload-artifact@v6

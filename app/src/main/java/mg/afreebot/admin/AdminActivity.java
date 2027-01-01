@@ -488,6 +488,8 @@ public class AdminActivity extends Activity {
         pages[2].addView(buildVerifyCard());
         // REGLAGES : cloud, cle de signature, regles
         pages[3].addView(buildCloudSettingsCard());
+        pages[3].addView(buildPublishCard());
+        pages[3].addView(buildSelfUpdateCard());
         pages[3].addView(buildKeyCard());
         pages[3].addView(buildRulesCard());
         TextView foot = text("Un jeton signé ne peut être fabriqué que par ce téléphone.", 11, R.color.muted, false);
@@ -1319,6 +1321,343 @@ public class AdminActivity extends Activity {
         } catch (Exception e) {
             toast("Échec : " + e.getMessage());
         }
+    }
+
+
+    // ---- Mises a jour en ligne : publier (v2.6.0) ----
+
+    private SecretStore secrets;
+    private int pubProduct = 0;
+    private java.util.List<UpdatePublisher.Rel> pubReleases = new java.util.ArrayList<>();
+    private UpdatePublisher.Rel pubSelected;
+    private TextView pubStatus, pubProductTxt, pubSelTxt, pubTokenTxt;
+    private EditText etGhToken, etPubNotes;
+    private boolean pubBusy;
+
+    private SecretStore secrets() {
+        if (secrets == null) secrets = new SecretStore(this);
+        return secrets;
+    }
+
+    private String pubProductId() { return UpdatePublisher.PRODUCTS[pubProduct][0]; }
+    private String pubRepo() { return UpdatePublisher.PRODUCTS[pubProduct][1]; }
+
+    private void pubSay(final String msg, final int colorRes) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                if (pubStatus == null) return;
+                pubStatus.setText(msg);
+                pubStatus.setTextColor(c(colorRes));
+            }
+        });
+    }
+
+    private void pubTokenLabel() {
+        if (pubTokenTxt != null) {
+            pubTokenTxt.setText(secrets().has("gh_token") ? "● Jeton GitHub enregistré (chiffré sur ce téléphone)" : "○ Aucun jeton GitHub enregistré");
+            pubTokenTxt.setTextColor(c(secrets().has("gh_token") ? R.color.green : R.color.amber));
+        }
+    }
+
+    private View buildPublishCard() {
+        LinearLayout k = card();
+        k.addView(sectionTitle("Publier une mise à jour", R.color.green));
+        k.addView(hint("1) Poussez la nouvelle version dans GitHub (le build crée une release). 2) Choisissez le produit et la version ici. "
+                + "3) Touchez PUBLIER : les applications proposeront la mise à jour à leurs utilisateurs."));
+
+        k.addView(label("Jeton GitHub (droit « Contents : Read and write » sur les dépôts)"));
+        etGhToken = field("github_pat_…", false, false);
+        etGhToken.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        k.addView(etGhToken);
+        pubTokenTxt = text("", 12, R.color.muted, false);
+        pubTokenTxt.setPadding(dp(2), dp(6), 0, 0);
+        k.addView(pubTokenTxt);
+        k.addView(outlineButton("Enregistrer le jeton", R.color.green, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                String t = etGhToken.getText().toString().trim();
+                if (t.isEmpty()) { toast("Collez d'abord le jeton"); return; }
+                if (secrets().put("gh_token", t)) {
+                    etGhToken.setText("");
+                    toast("Jeton enregistré");
+                } else {
+                    toast("Impossible de le protéger sur ce téléphone : non enregistré");
+                }
+                pubTokenLabel();
+            }
+        }));
+        k.addView(ghostButton("Effacer le jeton", new View.OnClickListener() {
+            @Override public void onClick(View v) { secrets().put("gh_token", ""); pubTokenLabel(); toast("Jeton effacé"); }
+        }));
+        pubTokenLabel();
+
+        k.addView(label("Produit"));
+        pubProductTxt = text(UpdatePublisher.PRODUCTS[pubProduct][2], 14, R.color.text, true);
+        k.addView(pubProductTxt);
+        k.addView(outlineButton("Choisir le produit", R.color.green, new View.OnClickListener() {
+            @Override public void onClick(View v) { chooseProduct(); }
+        }));
+        k.addView(primaryButton("Charger les versions", R.color.green, R.color.cyan, new View.OnClickListener() {
+            @Override public void onClick(View v) { loadReleases(); }
+        }));
+        pubSelTxt = text("Aucune version choisie.", 13, R.color.muted, false);
+        pubSelTxt.setPadding(dp(2), dp(8), 0, 0);
+        k.addView(pubSelTxt);
+
+        k.addView(label("Nouveautés (affichées à l'utilisateur, 1500 caractères max)"));
+        etPubNotes = field("Ex. : correction du j'aime, nouvelle vitesse…", false, true);
+        k.addView(etPubNotes);
+
+        k.addView(primaryButton("Publier la mise à jour", R.color.green, R.color.cyan, new View.OnClickListener() {
+            @Override public void onClick(View v) { confirmPublish(); }
+        }));
+        k.addView(ghostButton("Retirer la mise à jour publiée", new View.OnClickListener() {
+            @Override public void onClick(View v) { confirmUnpublish(); }
+        }));
+        pubStatus = text("", 12, R.color.muted, false);
+        pubStatus.setPadding(dp(2), dp(8), 0, 0);
+        k.addView(pubStatus);
+        return k;
+    }
+
+    private void chooseProduct() {
+        final String[] names = new String[UpdatePublisher.PRODUCTS.length];
+        for (int i = 0; i < names.length; i++) names[i] = UpdatePublisher.PRODUCTS[i][2];
+        new AlertDialog.Builder(this)
+                .setTitle("Produit")
+                .setSingleChoiceItems(names, pubProduct, new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int which) {
+                        pubProduct = which;
+                        pubProductTxt.setText(names[which]);
+                        pubSelected = null;
+                        pubReleases.clear();
+                        pubSelTxt.setText("Aucune version choisie.");
+                        pubSelTxt.setTextColor(c(R.color.muted));
+                        d.dismiss();
+                    }
+                }).show();
+    }
+
+    private static String mb(long b) { return String.format(Locale.US, "%.1f Mo", b / 1048576.0); }
+
+    private void loadReleases() {
+        final String token = secrets().get("gh_token");
+        if (token.isEmpty()) { toast("Enregistrez d'abord le jeton GitHub"); return; }
+        if (pubBusy) return;
+        pubBusy = true;
+        pubSay("Lecture des versions sur GitHub…", R.color.muted);
+        final String product = pubProductId(), repo = pubRepo();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    GitHubApi api = new GitHubApi(token);
+                    java.util.List<GitHubApi.Release> rels = api.listReleases(repo);
+                    final java.util.List<UpdatePublisher.Rel> found = new java.util.ArrayList<>();
+                    for (GitHubApi.Release r : rels) {
+                        if (found.size() >= 6) break;
+                        try {
+                            UpdatePublisher.Rel x = UpdatePublisher.parseRelease(api.fetchAsset(r.releaseJsonUrl), r.tag, product);
+                            if (x != null) found.add(x);
+                        } catch (GitHubApi.Failure ignored) { }
+                    }
+                    String cur = "aucune";
+                    int curCode = 0;
+                    GitHubApi.Remote rem = api.getUpdateFile(repo);
+                    if (rem != null) {
+                        UpdateLogic.Manifest m = UpdateLogic.parse(rem.content);
+                        if (m != null) { cur = m.versionName + " (code " + m.versionCode + ")"; curCode = m.versionCode; }
+                        else cur = "illisible";
+                    }
+                    final String fcur = cur;
+                    final int fcode = curCode;
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            pubBusy = false;
+                            if (isFinishing()) return;
+                            pubReleases = found;
+                            pubPickRelease(fcur, fcode);
+                        }
+                    });
+                } catch (GitHubApi.Failure f) {
+                    pubBusy = false;
+                    pubSay("✗ " + f.getMessage(), R.color.red);
+                } catch (Throwable t) {
+                    pubBusy = false;
+                    pubSay("✗ Erreur : " + t.getClass().getSimpleName(), R.color.red);
+                }
+            }
+        }, "publish-load").start();
+    }
+
+    private void pubPickRelease(String current, final int currentCode) {
+        pubSay("Publié actuellement : " + current, R.color.muted);
+        if (pubReleases.isEmpty()) {
+            pubSelected = null;
+            pubSelTxt.setText("Aucune release avec release.json pour ce produit (poussez une version d'abord).");
+            pubSelTxt.setTextColor(c(R.color.amber));
+            return;
+        }
+        final String[] items = new String[pubReleases.size()];
+        for (int i = 0; i < items.length; i++) {
+            UpdatePublisher.Rel r = pubReleases.get(i);
+            items[i] = r.tag + " · code " + r.versionCode + " · " + mb(r.size) + (r.versionCode == currentCode ? "  ✓ publiée" : "");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Version à publier")
+                .setItems(items, new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int which) {
+                        pubSelected = pubReleases.get(which);
+                        pubSelTxt.setText("Choisie : " + pubSelected.versionName + " (code " + pubSelected.versionCode + ", " + mb(pubSelected.size) + ")\n" + pubSelected.file);
+                        pubSelTxt.setTextColor(c(R.color.text));
+                    }
+                }).show();
+    }
+
+    private void confirmPublish() {
+        if (pubSelected == null) { toast("Choisissez d'abord une version (Charger les versions)"); return; }
+        if (pubBusy) return;
+        final UpdatePublisher.Rel rel = pubSelected;
+        final String notes = etPubNotes.getText().toString();
+        new AlertDialog.Builder(this)
+                .setTitle("Publier ?")
+                .setMessage(UpdatePublisher.PRODUCTS[pubProduct][2] + "\nVersion " + rel.versionName + " (code " + rel.versionCode + ")\n\n"
+                        + "Tous les utilisateurs de ce produit se verront proposer cette mise à jour.")
+                .setPositiveButton("Publier", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) { doPublish(rel, notes); }
+                })
+                .setNegativeButton("Annuler", null)
+                .show();
+    }
+
+    private void doPublish(final UpdatePublisher.Rel rel, final String notes) {
+        final String token = secrets().get("gh_token");
+        if (token.isEmpty()) { toast("Jeton GitHub absent"); return; }
+        pubBusy = true;
+        pubSay("Signature et publication…", R.color.muted);
+        final String product = pubProductId(), repo = pubRepo();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+                    f.setTimeZone(TimeZone.getTimeZone("UTC"));
+                    UpdateLogic.Manifest m = UpdatePublisher.build(keys.privateKey(), product, rel, notes, f.format(new Date()));
+                    String json = UpdatePublisher.toJson(m);
+                    GitHubApi api = new GitHubApi(token);
+                    GitHubApi.Remote rem = api.getUpdateFile(repo);
+                    api.putUpdateFile(repo, json, "Publier la mise à jour " + rel.versionName + " (" + product + ")", rem == null ? "" : rem.sha);
+                    // controle : relire et verifier la signature avec la cle publique de ce telephone
+                    GitHubApi.Remote back = api.getUpdateFile(repo);
+                    UpdateLogic.Manifest chk = back == null ? null : UpdateLogic.parse(back.content);
+                    boolean good = chk != null && chk.versionCode == rel.versionCode && UpdateLogic.verify(keys.publicKey(), chk);
+                    pubSay(good ? "✓ Publié : " + rel.versionName + " (" + product + "). Les applications le verront d'ici quelques minutes."
+                            : "⚠ Écrit, mais la relecture ne correspond pas : vérifiez update.json sur GitHub.", good ? R.color.green : R.color.amber);
+                } catch (GitHubApi.Failure e) {
+                    pubSay("✗ " + e.getMessage(), R.color.red);
+                } catch (Throwable t) {
+                    pubSay("✗ Erreur : " + t.getClass().getSimpleName(), R.color.red);
+                } finally {
+                    pubBusy = false;
+                }
+            }
+        }, "publish").start();
+    }
+
+    private void confirmUnpublish() {
+        if (pubBusy) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Retirer la mise à jour ?")
+                .setMessage("Supprime update.json du dépôt " + pubRepo() + " : plus aucune mise à jour ne sera proposée (les versions déjà installées ne changent pas).")
+                .setPositiveButton("Retirer", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) { doUnpublish(); }
+                })
+                .setNegativeButton("Annuler", null)
+                .show();
+    }
+
+    private void doUnpublish() {
+        final String token = secrets().get("gh_token");
+        if (token.isEmpty()) { toast("Jeton GitHub absent"); return; }
+        pubBusy = true;
+        pubSay("Retrait…", R.color.muted);
+        final String repo = pubRepo();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    GitHubApi api = new GitHubApi(token);
+                    GitHubApi.Remote rem = api.getUpdateFile(repo);
+                    if (rem == null) { pubSay("Rien à retirer : aucune mise à jour publiée.", R.color.muted); return; }
+                    api.deleteUpdateFile(repo, "Retirer la mise à jour", rem.sha);
+                    pubSay("✓ Mise à jour retirée.", R.color.green);
+                } catch (GitHubApi.Failure e) {
+                    pubSay("✗ " + e.getMessage(), R.color.red);
+                } catch (Throwable t) {
+                    pubSay("✗ Erreur : " + t.getClass().getSimpleName(), R.color.red);
+                } finally {
+                    pubBusy = false;
+                }
+            }
+        }, "unpublish").start();
+    }
+
+    // ---- Mise a jour de l'application Admin elle-meme ----
+
+    private TextView tvSelfUpd;
+    private Button btnSelfCheck, btnSelfInstall;
+    private final Runnable selfUpdChanged = new Runnable() {
+        @Override public void run() { try { updateSelfCard(); } catch (Throwable ignored) { } }
+    };
+
+    private View buildSelfUpdateCard() {
+        LinearLayout k = card();
+        k.addView(sectionTitle("Mise à jour de l'Admin", R.color.cyan));
+        tvSelfUpd = text("", 13, R.color.text, false);
+        k.addView(tvSelfUpd);
+        btnSelfInstall = primaryButton("Télécharger et installer", R.color.cyan, R.color.blue, new View.OnClickListener() {
+            @Override public void onClick(View v) { UpdateManager.downloadAndInstall(AdminActivity.this, selfUpdChanged); }
+        });
+        k.addView(btnSelfInstall);
+        btnSelfCheck = outlineButton("Vérifier les mises à jour", R.color.cyan, new View.OnClickListener() {
+            @Override public void onClick(View v) { UpdateManager.check(AdminActivity.this, true, selfUpdChanged); }
+        });
+        k.addView(btnSelfCheck);
+        updateSelfCard();
+        return k;
+    }
+
+    private void updateSelfCard() {
+        if (tvSelfUpd == null) return;
+        UpdateLogic.Manifest m = UpdateManager.manifest;
+        String s;
+        switch (UpdateManager.phase) {
+            case UpdateManager.CHECKING: s = "Vérification en cours…"; break;
+            case UpdateManager.UPTODATE: s = "Version à jour (" + versionName() + ")."; break;
+            case UpdateManager.AVAILABLE: s = m == null ? versionName() : "Nouvelle version : " + m.versionName + (m.notes.isEmpty() ? "" : "\n" + m.notes); break;
+            case UpdateManager.DOWNLOADING: s = "Téléchargement… " + UpdateManager.percent + " %"; break;
+            case UpdateManager.INSTALLING: s = "Installation : confirmez si Android le demande."; break;
+            case UpdateManager.ERROR:
+                switch (UpdateManager.error) {
+                    case UpdateManager.E_NET: s = "Pas de connexion ou serveur injoignable."; break;
+                    case UpdateManager.E_BAD: s = "Mise à jour refusée : fichier non signé ou invalide."; break;
+                    case UpdateManager.E_HASH: s = "Fichier téléchargé incorrect : annulé."; break;
+                    case UpdateManager.E_PERM: s = "Autorisez « Installer des applis inconnues » pour l'Admin, puis revenez et retouchez le bouton."; break;
+                    case UpdateManager.E_INSTALL: s = "Installation impossible : " + UpdateManager.detail; break;
+                    default: s = "Téléchargement impossible. Réessayez."; break;
+                }
+                break;
+            default: s = "Version installée : " + versionName();
+        }
+        tvSelfUpd.setText(s);
+        int ph = UpdateManager.phase;
+        boolean can = m != null && (ph == UpdateManager.AVAILABLE || ph == UpdateManager.INSTALLING
+                || (ph == UpdateManager.ERROR && UpdateManager.error != UpdateManager.E_BAD && UpdateManager.error != UpdateManager.E_NOKEY));
+        btnSelfInstall.setVisibility(can ? View.VISIBLE : View.GONE);
+        btnSelfCheck.setEnabled(ph != UpdateManager.CHECKING && ph != UpdateManager.DOWNLOADING);
+        btnSelfInstall.setEnabled(ph != UpdateManager.DOWNLOADING);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        try { UpdateManager.check(this, false, selfUpdChanged); } catch (Throwable ignored) { }
     }
 
     // ---- Equipe : compteur cloud ----

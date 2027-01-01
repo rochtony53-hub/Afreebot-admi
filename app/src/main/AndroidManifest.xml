@@ -3,6 +3,8 @@
 
     <!-- Compteur partage des jetons (serveur Cloudflare Workers) : jamais le jeton lui-meme, seulement son identifiant -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- v2.6.0 : mise a jour de l'application Admin elle-meme (Android demande a l'utilisateur de confirmer) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:allowBackup="false"
@@ -22,6 +24,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".UpdateReceiver"
+            android:exported="false" />
 
     </application>
 </manifest>
